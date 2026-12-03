@@ -1,4 +1,4 @@
-import { decodeBase64, encodeLine, type ByteSocket } from "@vshare/protocol";
+import { encodeBase64, type ByteSocket } from "@vshare/protocol";
 import type { BluetoothDeviceInfo } from "./shared.js";
 
 /** Carries the bridge's JSON lines. A child process in the app, a fake in tests. */
@@ -214,9 +214,11 @@ export class BluetoothBridge {
  * A ByteSocket over the bridge. Phones send one base64 line per protocol frame, so this
  * collects the raw bytes, splits them into lines, and decodes each line into one frame.
  */
+/**
+ * A raw byte stream over one Bluetooth connection. Frames are length-prefixed by the protocol,
+ * so they go over the radio as plain bytes, with no line breaks and no base64 on the air.
+ */
 export class RfcommSocket implements ByteSocket {
-  private text = "";
-  private decoder = new TextDecoder();
   private queued: Uint8Array[] = [];
   private dataHandler: ((data: Uint8Array) => void) | null = null;
   private closeHandler: ((error?: Error) => void) | null = null;
@@ -226,7 +228,8 @@ export class RfcommSocket implements ByteSocket {
 
   write(data: Uint8Array): void {
     if (this.closed) throw new Error("Bluetooth connection is closed");
-    this.bridge.command({ cmd: "write", text: encodeLine(data) });
+    // The bridge's stdin is JSON lines, so the bytes travel as base64 here and are decoded to raw bytes there.
+    this.bridge.command({ cmd: "write", data: encodeBase64(data) });
   }
 
   close(): void {
@@ -245,27 +248,11 @@ export class RfcommSocket implements ByteSocket {
     this.closeHandler = handler;
   }
 
-  /** Raw bytes from the bridge. May hold part of a line, or several lines. */
+  /** Raw bytes from the radio, in whatever pieces they arrive. The protocol re-assembles frames. */
   receive(bytes: Uint8Array): void {
     if (this.closed) return;
-    this.text += this.decoder.decode(bytes, { stream: true });
-    let end = this.text.indexOf("\n");
-    while (end >= 0) {
-      const line = this.text.slice(0, end).trim();
-      this.text = this.text.slice(end + 1);
-      end = this.text.indexOf("\n");
-      if (line.length === 0) continue;
-      let frame: Uint8Array;
-      try {
-        frame = decodeBase64(line);
-      } catch {
-        this.bridge.command({ cmd: "close" });
-        this.finish(new Error("Bad Bluetooth frame"));
-        return;
-      }
-      if (this.dataHandler) this.dataHandler(frame);
-      else this.queued.push(frame);
-    }
+    if (this.dataHandler) this.dataHandler(bytes);
+    else this.queued.push(bytes);
   }
 
   /** Marks the socket closed and tells the protocol layer. Safe to call more than once. */

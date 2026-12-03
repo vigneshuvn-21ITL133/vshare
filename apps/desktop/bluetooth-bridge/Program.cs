@@ -9,7 +9,7 @@
 //     {"id":"2","cmd":"listen"}                          accept one phone at a time
 //     {"id":"3","cmd":"stopListen"}
 //     {"id":"4","cmd":"connect","address":"AA:BB:CC:DD:EE:FF"}
-//     {"cmd":"write","text":"<base64 line>\n"}          UTF-8 bytes to the open connection (no reply)
+//     {"cmd":"write","data":"<base64 of raw bytes>"}    raw bytes to the open connection (no reply)
 //     {"id":"5","cmd":"close"}
 //   stdout, replies and events:
 //     {"id":"1","ok":true,"data":{...}}   or   {"id":"1","ok":false,"error":"..."}
@@ -90,7 +90,7 @@ internal static class Program
                     Ok(id, null);
                     break;
                 case "write":
-                    await bridge.WriteAsync(root.GetProperty("text").GetString() ?? "");
+                    await bridge.WriteAsync(root.GetProperty("data").GetString() ?? "");
                     break;
                 case "close":
                     bridge.Close("closed by V_share");
@@ -271,7 +271,7 @@ internal sealed class Bridge
         }
     }
 
-    public async Task WriteAsync(string text)
+    public async Task WriteAsync(string base64)
     {
         DataWriter? current;
         lock (gate)
@@ -283,7 +283,7 @@ internal sealed class Bridge
             throw new InvalidOperationException("Not connected to a phone.");
         }
 
-        var bytes = Encoding.UTF8.GetBytes(text);
+        var bytes = Convert.FromBase64String(base64);
         await writeGate.WaitAsync();
         try
         {
@@ -379,7 +379,7 @@ internal sealed class Bridge
             using var reader = new DataReader(current.InputStream) { InputStreamOptions = InputStreamOptions.Partial };
             while (true)
             {
-                uint loaded = await reader.LoadAsync(16 * 1024);
+                uint loaded = await reader.LoadAsync(64 * 1024);
                 if (loaded == 0)
                 {
                     break;

@@ -1,23 +1,24 @@
 import { PermissionsAndroid, Platform } from "react-native";
 import RNBluetoothClassic, { type BluetoothDevice, type BluetoothDeviceReadEvent, type BluetoothDeviceEvent } from "react-native-bluetooth-classic";
-import { decodeBase64, encodeBase64, LINE_DELIMITER, type ByteSocket } from "@vshare/protocol";
+import { decodeBase64, encodeBase64, type ByteSocket } from "@vshare/protocol";
 
 /**
- * Bluetooth Classic transport for the protocol. Each protocol write goes out as one
- * base64 line; the library splits incoming text on the delimiter, so every read is one frame.
+ * Bluetooth Classic transport for the protocol. The "binary" connection type delivers every
+ * read as raw bytes (base64 across the JS bridge), with no delimiter. Frames are length-prefixed,
+ * so the protocol re-assembles them. This is much faster than line-based text: no base64 on the radio.
  * The protocol code above this layer is the same as for Wi-Fi.
  */
-const LINE_OPTIONS = { delimiter: LINE_DELIMITER };
+const RAW_OPTIONS = { connectionType: "binary", readSize: 64 * 1024 };
 
 /** Connects to a paired device by its Bluetooth address (for example "AA:BB:CC:DD:EE:FF"). */
 export async function connectBluetooth(address: string): Promise<ByteSocket> {
-  const device = await RNBluetoothClassic.connectToDevice(address, LINE_OPTIONS);
+  const device = await RNBluetoothClassic.connectToDevice(address, RAW_OPTIONS);
   return wrapBluetooth(device);
 }
 
 /** Waits for one incoming Bluetooth connection from a paired PC. */
 export async function acceptBluetooth(): Promise<ByteSocket> {
-  const device = await RNBluetoothClassic.accept(LINE_OPTIONS);
+  const device = await RNBluetoothClassic.accept(RAW_OPTIONS);
   return wrapBluetooth(device);
 }
 
@@ -82,8 +83,8 @@ function wrapBluetooth(device: BluetoothDevice): ByteSocket {
 
   return {
     write(data: Uint8Array): void {
-      // The library wants text. Each frame is base64 text plus a delimiter.
-      device.write(encodeBase64(data) + LINE_DELIMITER, "utf8").catch(() => finish(new Error("Bluetooth write failed")));
+      // Sent as raw bytes: the library decodes the base64 we pass and writes the bytes to the radio.
+      device.write(encodeBase64(data), "base64").catch(() => finish(new Error("Bluetooth write failed")));
     },
     close(): void {
       void device.disconnect().finally(() => finish());
