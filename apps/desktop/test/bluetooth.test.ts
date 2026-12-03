@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { encodeLine } from "@vshare/protocol";
 import { BluetoothBridge, type BridgeTransport } from "../electron/bluetooth.js";
 
 /** A stand-in for the bridge process: records what is sent and lets the test send lines back. */
@@ -50,7 +49,7 @@ describe("BluetoothBridge", () => {
     await expect(pending).rejects.toThrow("not offering V_share");
   });
 
-  it("sends frames as base64 lines and decodes lines received in pieces", async () => {
+  it("sends raw bytes as base64 and passes received bytes through in whatever pieces they arrive", async () => {
     const fake = fakeBridge();
     const bridge = new BluetoothBridge(() => fake.transport);
     const connecting = bridge.connect("AA:BB:CC:DD:EE:FF");
@@ -58,34 +57,30 @@ describe("BluetoothBridge", () => {
     const socket = await connecting;
 
     const received: Uint8Array[] = [];
-    socket.onData((frame) => received.push(frame));
+    socket.onData((piece) => received.push(piece));
 
     const outgoing = new Uint8Array([1, 2, 3, 250]);
     socket.write(outgoing);
-    expect(fake.last()).toEqual({ cmd: "write", text: encodeLine(outgoing) });
+    expect(fake.last()).toEqual({ cmd: "write", data: Buffer.from(outgoing).toString("base64") });
 
-    const incoming = new Uint8Array([9, 8, 7]);
-    const line = encodeLine(incoming);
-    // One line arrives split over two reads.
-    fake.event({ event: "data", data: base64Of(line.slice(0, 2)) });
-    expect(received).toHaveLength(0);
-    fake.event({ event: "data", data: base64Of(line.slice(2)) });
-    expect(received).toEqual([incoming]);
+    // One burst arrives in two reads. The socket passes the bytes on as they come.
+    fake.event({ event: "data", data: Buffer.from([9, 8]).toString("base64") });
+    fake.event({ event: "data", data: Buffer.from([7]).toString("base64") });
+    expect(Buffer.concat(received.map((piece) => Buffer.from(piece)))).toEqual(Buffer.from([9, 8, 7]));
   });
 
-  it("handles several lines in one read", async () => {
+  it("does not treat a line break in the data as a boundary", async () => {
     const fake = fakeBridge();
     const bridge = new BluetoothBridge(() => fake.transport);
     const connecting = bridge.connect("AA:BB:CC:DD:EE:FF");
     fake.reply({ id: fake.last().id, ok: true });
     const socket = await connecting;
     const received: Uint8Array[] = [];
-    socket.onData((frame) => received.push(frame));
+    socket.onData((piece) => received.push(piece));
 
-    const first = new Uint8Array([1]);
-    const second = new Uint8Array([2, 2]);
-    fake.event({ event: "data", data: base64Of(encodeLine(first) + encodeLine(second)) });
-    expect(received).toEqual([first, second]);
+    const bytes = new Uint8Array([1, 10, 2, 10]);
+    fake.event({ event: "data", data: Buffer.from(bytes).toString("base64") });
+    expect(received.map((piece) => Buffer.from(piece))).toEqual([Buffer.from(bytes)]);
   });
 
   it("hands an incoming phone to the listener and closes cleanly", async () => {
