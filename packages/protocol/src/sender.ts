@@ -150,21 +150,8 @@ export class Sender {
       if (files.length === 0) throw new Error("no files selected");
       const chunkSize = this.options.chunkSize ?? CHUNK_SIZE;
 
-      this.emit("preparing");
-      this.metas = [];
-      for (const [index, file] of files.entries()) {
-        this.metas.push({
-          id: `f${index}`,
-          index,
-          name: file.name,
-          size: file.size,
-          mime: file.mime,
-          sha256: await hashSource(file, chunkSize),
-          chunkSize,
-          chunkCount: chunkCountFor(file.size, chunkSize),
-        });
-      }
-
+      // Say hello first. The receiver drops a connection that stays silent for HELLO_TIMEOUT_MS,
+      // and hashing a large file takes longer than that.
       this.emit("connecting");
       this.connection.sendControl({
         type: "HELLO",
@@ -182,6 +169,21 @@ export class Sender {
 
       this.session = deriveSession(this.keypair, reply.pubKey, this.localNonce, reply.nonce);
       this.emit("verifying", { verificationCode: this.session.verificationCode });
+
+      // The receiver waits for the OFFER with no time limit, so this can take as long as it needs.
+      this.metas = [];
+      for (const [index, file] of files.entries()) {
+        this.metas.push({
+          id: `f${index}`,
+          index,
+          name: file.name,
+          size: file.size,
+          mime: file.mime,
+          sha256: await hashSource(file, chunkSize),
+          chunkSize,
+          chunkCount: chunkCountFor(file.size, chunkSize),
+        });
+      }
 
       const totalBytes = this.metas.reduce((sum, meta) => sum + meta.size, 0);
       this.connection.sendControl({ type: "OFFER", transferId: this.transferId, files: this.metas, totalBytes });
