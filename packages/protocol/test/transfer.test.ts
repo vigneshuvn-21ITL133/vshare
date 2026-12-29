@@ -117,6 +117,43 @@ describe("end-to-end transfer over TCP", () => {
     expect(store.files.size).toBe(0);
   });
 
+  it("says hello before it reads any file, so slow hashing cannot hit the hello timeout", async () => {
+    const store: MemoryStore = { files: new Map(), aborted: [] };
+    const bytes = randomBytesOf(300);
+    let receiverSawHello = false;
+    let readBeforeHello = false;
+    const slow = {
+      name: "huge.bin",
+      size: bytes.length,
+      mime: "application/octet-stream",
+      read: async (offset: number, length: number) => {
+        if (!receiverSawHello) readBeforeHello = true;
+        return bytes.slice(offset, offset + length);
+      },
+    };
+
+    await withServer(
+      (socket) =>
+        new Receiver(socket, {
+          device: receiverDevice,
+          authorize: () => true,
+          onOffer: async () => true,
+          openSink: memorySinkFactory(store),
+          onState: (state) => {
+            if (state === "verifying") receiverSawHello = true;
+          },
+        }),
+      async (port) => {
+        const socket = await connectToReceiver("127.0.0.1", port);
+        const result = await new Sender(socket, { device: senderDevice, files: [slow] }).start();
+        expect(result.state).toBe("done");
+      },
+    );
+
+    expect(readBeforeHello).toBe(false);
+    expect(store.files.get("huge.bin")).toEqual(bytes);
+  });
+
   it("shows the same six-digit verification code on both devices", async () => {
     const senderCodes: string[] = [];
     const receiverCodes: string[] = [];
