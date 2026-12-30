@@ -7,7 +7,7 @@ import { join } from "node:path";
 const repo = process.env.GITHUB_REPOSITORY;
 const token = process.env.GITHUB_TOKEN;
 const openAiKey = process.env.OPENAI_API_KEY;
-const model = process.env.OPENAI_MODEL || "gpt-6-luna";
+const model = process.env.OPENAI_MODEL || "gpt-6.3-astra";
 const baseBranch = process.env.MAINTENANCE_BRANCH || "vshare";
 const marker = "<!-- vshare-ai-maintenance -->";
 const apiBase = process.env.GITHUB_API_URL || "https://api.github.com";
@@ -77,6 +77,13 @@ function projectSnapshot() {
     } catch { /* Ignore files that cannot be decoded as text. */ }
   }
   return parts.join("\n") || "No tracked text files were available.";
+}
+
+function sanitizePublicText(value) {
+  return String(value || "")
+    .replace(/sk-[A-Za-z0-9_-]{20,}/g, "[REDACTED]")
+    .replace(/gh[pousr]_[A-Za-z0-9]{20,}/g, "[REDACTED]")
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, "[REDACTED PRIVATE KEY]");
 }
 
 function normalize(value) {
