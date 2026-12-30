@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/vshare-protocol"]
+members = ["crates/vshare-protocol", "crates/vshare-core"]
 
 [workspace.package]
 version = "0.2.0"
