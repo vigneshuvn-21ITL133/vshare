@@ -106,7 +106,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          OPENAI_MODEL: gpt-6.3-astra
+          OPENAI_MODEL: gpt-6-luna
           MAINTENANCE_BRANCH: vshare
           CI_TYPESCRIPT_RESULT: ${{ needs.typescript.result }}
           CI_RUST_RESULT: ${{ needs.rust.result }}
@@ -146,13 +146,16 @@ jobs:
       - name: Ask Claude to implement the issue
         if: steps.credentials.outputs.ready == 'true'
         uses: anthropics/claude-code-action@v1
+        env:
+          GH_TOKEN: ${{ github.token }}
         with:
+          github_token: ${{ github.token }}
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           base_branch: vshare
           branch_prefix: ai-maintenance/
           claude_args: |
-            --max-turns 18
+            --max-turns 18 --allowedTools "Read,Write,Edit,Glob,Grep,Bash(git:*),Bash(gh pr:*),Bash(pnpm:*),Bash(cargo:*)"
           prompt: |
             Implement GitHub issue #${{ needs.ai-maintenance.outputs.issue_number }} in ${{ github.repository }}.
 
