@@ -37,7 +37,7 @@ impl Settings {
         Settings {
             device_id: random_hex(16),
             device_name: if name.is_empty() { "My device".into() } else { name },
-            port: DEFAULT_PORT as u16,
+            port: DEFAULT_PORT,
             download_dir: download_dir.to_owned(),
             theme: ThemeMode::System,
             allow_manual_connections: true,

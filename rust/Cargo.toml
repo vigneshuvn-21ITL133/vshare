@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/vshare-protocol", "crates/vshare-core"]
+members = ["crates/vshare-protocol", "crates/vshare-core", "app/src-tauri"]
 
 [workspace.package]
 version = "0.2.0"

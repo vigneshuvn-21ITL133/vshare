@@ -210,8 +210,8 @@ async fn pause_and_resume_keep_the_data_intact() {
 async fn a_tampered_chunk_fails_the_transfer_and_saves_nothing() {
     let store = MemoryStore::default();
     let delegate = Arc::new(Delegate::new(&store));
-    let (sender_io, mut mitm_a) = duplex(256 * 1024);
-    let (mut mitm_b, receiver_io) = duplex(256 * 1024);
+    let (sender_io, mitm_a) = duplex(256 * 1024);
+    let (mitm_b, receiver_io) = duplex(256 * 1024);
     let source: Arc<dyn FileSource> = MemorySource::new("t", pattern(200_000, 5));
     let send = tokio::spawn(Sender::new(SenderOptions::new(device("sender-device", "Phone"), vec![source])).run(sender_io));
     let recv = tokio::spawn(Receiver::new(device("receiver-device", "PC"), delegate).run(receiver_io));
