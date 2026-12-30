@@ -6,7 +6,7 @@ on:
   pull_request:
     branches: [vshare]
   schedule:
-    # Run a full health check every three days.
+    # Approx. every three days. GitHub cron uses calendar day-of-month steps.
     - cron: "30 2 */3 * *"
   workflow_dispatch:
 
@@ -24,33 +24,25 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
-
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
         with:
           version: 10.28.0
-
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "22.13.0"
           cache: pnpm
-
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-
       - name: Run unit tests
         run: pnpm test
-
       - name: Type-check workspace
         run: pnpm typecheck
-
       - name: Build desktop application
         run: pnpm build:desktop
-
       - name: Type-check Android application
         run: pnpm --filter @vshare/mobile typecheck
-
       - name: Export Android bundle
         run: pnpm --filter @vshare/mobile export:android
 
@@ -60,23 +52,112 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
-
       - name: Set up stable Rust
         uses: dtolnay/rust-toolchain@stable
-
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
-
       - name: Run Rust workspace tests
         working-directory: rust
         run: cargo test --workspace --locked
-
       - name: Check Rust formatting
         working-directory: rust
         run: cargo fmt --all -- --check
-
       - name: Run Rust Clippy
         working-directory: rust
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+  ai-maintenance:
+    name: ChatGPT maintenance review and issue creation
+    needs: [typescript, rust]
+    if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      actions: read
+    outputs:
+      issue_created: ${{ steps.review.outputs.issue_created }}
+      issue_number: ${{ steps.review.outputs.issue_number }}
+      issue_url: ${{ steps.review.outputs.issue_url }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: vshare
+          fetch-depth: 10
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.13.0"
+      - name: Validate OpenAI API key
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          if [ -z "$OPENAI_API_KEY" ]; then
+            echo "::error::Add OPENAI_API_KEY in Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+      - name: Inspect repository and create at most one issue
+        id: review
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_MODEL: gpt-6-luna
+          MAINTENANCE_BRANCH: vshare
+          CI_TYPESCRIPT_RESULT: ${{ needs.typescript.result }}
+          CI_RUST_RESULT: ${{ needs.rust.result }}
+        run: node scripts/ai-maintenance.mjs
+
+  claude-implementation:
+    name: Claude Code implementation
+    needs: ai-maintenance
+    if: ${{ needs.ai-maintenance.outputs.issue_created == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+      actions: read
+      id-token: write
+    steps:
+      - name: Check Claude credentials
+        id: credentials
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          if [ -n "$ANTHROPIC_API_KEY" ] || [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Issue created, but Claude was skipped. Add ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN."
+          fi
+      - name: Check out base branch
+        if: steps.credentials.outputs.ready == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: vshare
+          fetch-depth: 1
+      - name: Ask Claude to implement the issue
+        if: steps.credentials.outputs.ready == 'true'
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          base_branch: vshare
+          branch_prefix: ai-maintenance/
+          claude_args: |
+            --max-turns 18
+          prompt: |
+            Implement GitHub issue #${{ needs.ai-maintenance.outputs.issue_number }} in ${{ github.repository }}.
+
+            First inspect the current repository, relevant tests, open pull requests, and the issue's acceptance criteria. Follow the existing architecture. For changes to wire messages, encryption, transfer state, or chunking, use the shared protocol package and preserve end-to-end encryption, receiver approval, SHA-256 verification, and safe path handling.
+
+            Work only on a new feature branch based on vshare. Make the smallest complete implementation, add or update tests and documentation, and run the relevant checks. Report exact commands and results; do not claim a check passed if it did not run. If the task is unsafe, conflicts with an open PR, or cannot be completed with the available environment, explain why and do not force a partial implementation.
+
+            Open a pull request targeting vshare with a summary, test results, and known limitations. Never push directly to vshare, never merge the pull request, never modify repository secrets, and do not make unrelated changes.
