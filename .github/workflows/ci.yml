@@ -1,0 +1,82 @@
+name: V_share CI
+
+on:
+  push:
+    branches: [vshare]
+  pull_request:
+    branches: [vshare]
+  schedule:
+    # Run a full health check every three days.
+    - cron: "30 2 */3 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vshare-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  typescript:
+    name: TypeScript tests and builds
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.13.0"
+          cache: pnpm
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.0
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run unit tests
+        run: pnpm test
+
+      - name: Type-check workspace
+        run: pnpm typecheck
+
+      - name: Build desktop application
+        run: pnpm build:desktop
+
+      - name: Type-check Android application
+        run: pnpm --filter @vshare/mobile typecheck
+
+      - name: Export Android bundle
+        run: pnpm --filter @vshare/mobile export:android
+
+  rust:
+    name: Rust protocol tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Run Rust workspace tests
+        working-directory: rust
+        run: cargo test --workspace --locked
+
+      - name: Check Rust formatting
+        working-directory: rust
+        run: cargo fmt --all -- --check
+
+      - name: Run Rust Clippy
+        working-directory: rust
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
