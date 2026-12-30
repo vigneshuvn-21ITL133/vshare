@@ -7,7 +7,7 @@ import { join } from "node:path";
 const repo = process.env.GITHUB_REPOSITORY;
 const token = process.env.GITHUB_TOKEN;
 const openAiKey = process.env.OPENAI_API_KEY;
-const model = process.env.OPENAI_MODEL || "gpt-6.3-astra";
+const model = process.env.OPENAI_MODEL || "gpt-6-luna";
 const baseBranch = process.env.MAINTENANCE_BRANCH || "vshare";
 const marker = "<!-- vshare-ai-maintenance -->";
 const apiBase = process.env.GITHUB_API_URL || "https://api.github.com";
