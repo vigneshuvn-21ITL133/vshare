@@ -50,7 +50,11 @@ fn build_hub(app: &AppHandle) -> Result<Hub, Box<dyn std::error::Error>> {
         tray::refresh(&handle, snapshot.listen.listening);
     });
     let platform = Arc::new(notify::AppPlatform::new(app.clone(), DesktopPlatform { platform: device_platform() }));
-    Ok(Hub::new(store, platform, None, on_change))
+    #[cfg(windows)]
+    let bluetooth: Option<Arc<dyn vshare_core::BluetoothProvider>> = Some(Arc::new(vshare_bluetooth::WindowsBluetooth::new()));
+    #[cfg(not(windows))]
+    let bluetooth: Option<Arc<dyn vshare_core::BluetoothProvider>> = None;
+    Ok(Hub::new(store, platform, bluetooth, on_change))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

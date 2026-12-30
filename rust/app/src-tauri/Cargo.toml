@@ -26,6 +26,9 @@ tokio = { version = "1", features = ["rt", "sync"] }
 hostname = "0.4"
 async-trait = "0.1"
 
+[target.'cfg(windows)'.dependencies]
+vshare-bluetooth = { path = "../../crates/vshare-bluetooth", features = ["winrt"] }
+
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = "2"
 

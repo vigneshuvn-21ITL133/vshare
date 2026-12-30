@@ -4208,8 +4208,20 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
  "tokio",
+ "vshare-bluetooth",
  "vshare-core",
  "vshare-protocol",
+]
+
+[[package]]
+name = "vshare-bluetooth"
+version = "0.2.0"
+dependencies = [
+ "async-trait",
+ "tokio",
+ "vshare-core",
+ "vshare-protocol",
+ "windows",
 ]
 
 [[package]]
