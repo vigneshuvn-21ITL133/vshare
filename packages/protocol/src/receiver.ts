@@ -12,7 +12,7 @@ import {
   type Keypair,
   type SessionKeys,
 } from "./crypto.js";
-import type { ControlMessage, DeviceInfo, FileEndMessage, FileMeta, Hello, Offer } from "./messages.js";
+import type { ControlMessage, DeviceInfo, FileEndMessage, FileMeta, Hello, Offer, ResumeEntry } from "./messages.js";
 
 export type ReceiveState =
   | "waiting"
@@ -23,6 +23,8 @@ export type ReceiveState =
   | "done"
   | "declined"
   | "cancelled"
+  /** The connection dropped mid-transfer. Partial data was kept if the sink supports it. */
+  | "interrupted"
   | "error";
 
 export interface ReceiveProgress {
@@ -36,6 +38,19 @@ export interface ReceiveProgress {
   totalBytes: number;
 }
 
+/** A file of an interrupted transfer that the receiver kept, as handed back by `resume`. */
+export type ResumePlan =
+  | { done: true; location: string }
+  | {
+      done: false;
+      /** Whole chunks already stored, counted from the start. */
+      chunks: number;
+      /** Opens the partial file for appending. */
+      sink: FileSink;
+      /** SHA-256 state after hashing exactly those stored chunks. Feeds the final check. */
+      prefixHash: ReturnType<typeof sha256.create>;
+    };
+
 export interface ReceiverOptions {
   device: DeviceInfo;
   /**
@@ -45,6 +60,14 @@ export interface ReceiverOptions {
   authorize: (hello: Hello) => boolean;
   /** Ask the user whether to accept an offer. Resolve true to accept. */
   onOffer: (offer: Offer, context: { sender: DeviceInfo; verificationCode: string }) => Promise<boolean>;
+  /**
+   * Looks up what was kept of an interrupted transfer. Called only for an offer with `resume: true`,
+   * and only after the user accepted it. Return an entry only for data you can vouch for: the offer's
+   * file must match what was stored (name, size, hash, chunk size) and the sender must be the same
+   * device. Files left out start from zero. Anything returned that the protocol cannot use is
+   * aborted. May be omitted, in which case every resume restarts from zero.
+   */
+  resume?: (offer: Offer, context: { sender: DeviceInfo }) => Promise<Map<string, ResumePlan>>;
   /** Create the destination for a file. Called once per file, after acceptance. */
   openSink: (meta: FileMeta, transferId: string) => Promise<FileSink>;
   onState?: (state: ReceiveState, detail?: { verificationCode?: string; sender?: DeviceInfo; reason?: string; error?: string }) => void;
@@ -61,6 +84,7 @@ export type ReceiveResult =
   | { state: "done"; files: ReceivedFile[] }
   | { state: "declined"; reason: string }
   | { state: "cancelled" }
+  | { state: "interrupted"; transferId: string; error: string }
   | { state: "error"; error: string };
 
 interface ActiveFile {
@@ -78,6 +102,8 @@ interface ActiveTransfer {
   receivedBytes: number;
   current?: ActiveFile;
   completed: ReceivedFile[];
+  /** Partial files carried over from an earlier attempt, by file id. Used when the file is opened. */
+  resumed: Map<string, Extract<ResumePlan, { done: false }>>;
 }
 
 /**
@@ -221,15 +247,51 @@ export class Receiver {
       return;
     }
 
-    this.transfer = {
+    const transfer: ActiveTransfer = {
       transferId: offer.transferId,
       files: new Map(offer.files.map((file) => [file.id, file])),
       totalBytes: offer.totalBytes,
       receivedBytes: 0,
       completed: [],
+      resumed: new Map(),
     };
-    this.connection.sendControl({ type: "ACCEPT", transferId: offer.transferId });
+    this.transfer = transfer;
+    const resume = offer.resume ? await this.collectResume(offer, transfer) : undefined;
+    if (this.finished) return;
+
+    this.connection.sendControl({ type: "ACCEPT", transferId: offer.transferId, ...(resume ? { resume } : {}) });
     this.emit("receiving");
+    // Everything was already received in an earlier attempt: nothing is left to send.
+    if (transfer.completed.length === transfer.files.size) {
+      this.finish({ state: "done", files: transfer.completed });
+    }
+  }
+
+  /** Asks the app what it kept, keeps only what is consistent with the offer, and tells the sender. */
+  private async collectResume(offer: Offer, transfer: ActiveTransfer): Promise<ResumeEntry[]> {
+    const plans = (await this.options.resume?.(offer, { sender: this.peer! })) ?? new Map<string, ResumePlan>();
+    const entries: ResumeEntry[] = [];
+    for (const [fileId, plan] of plans) {
+      const meta = transfer.files.get(fileId);
+      if (!meta) {
+        if (!plan.done) await plan.sink.abort().catch(() => undefined);
+        continue;
+      }
+      if (plan.done) {
+        transfer.completed.push({ meta, location: plan.location });
+        transfer.receivedBytes += meta.size;
+        entries.push({ fileId, chunks: meta.chunkCount, done: true });
+        continue;
+      }
+      if (plan.chunks < 0 || plan.chunks > meta.chunkCount || !Number.isInteger(plan.chunks)) {
+        await plan.sink.abort().catch(() => undefined);
+        continue;
+      }
+      transfer.resumed.set(fileId, plan);
+      transfer.receivedBytes += Math.min(plan.chunks * meta.chunkSize, meta.size);
+      entries.push({ fileId, chunks: plan.chunks, done: false });
+    }
+    return entries;
   }
 
   private validateOffer(offer: Offer): void {
@@ -317,8 +379,21 @@ export class Receiver {
   }
 
   private async openActiveFile(transfer: ActiveTransfer, meta: FileMeta): Promise<ActiveFile> {
-    const sink = await this.options.openSink(meta, transfer.transferId);
-    const active: ActiveFile = { meta, sink, hasher: sha256.create(), expectedIndex: 0, bytes: 0 };
+    const resumed = transfer.resumed.get(meta.id);
+    let active: ActiveFile;
+    if (resumed) {
+      transfer.resumed.delete(meta.id);
+      active = {
+        meta,
+        sink: resumed.sink,
+        hasher: resumed.prefixHash,
+        expectedIndex: resumed.chunks,
+        bytes: Math.min(resumed.chunks * meta.chunkSize, meta.size),
+      };
+    } else {
+      const sink = await this.options.openSink(meta, transfer.transferId);
+      active = { meta, sink, hasher: sha256.create(), expectedIndex: 0, bytes: 0 };
+    }
     transfer.current = active;
     return active;
   }
@@ -357,7 +432,26 @@ export class Receiver {
 
   private onConnectionClosed(error?: Error): void {
     if (this.finished) return;
-    this.finish({ state: "error", error: error?.message ?? "connection closed before the transfer finished" });
+    const text = error?.message ?? "connection closed before the transfer finished";
+    const transfer = this.transfer;
+    if (!transfer) {
+      this.finish({ state: "error", error: text });
+      return;
+    }
+    // Chunks that already arrived are still queued. Write them first so the partial file is as long
+    // as possible, then keep it for a later resume.
+    this.queue = this.queue.then(async () => {
+      if (this.finished) return;
+      const active = transfer.current;
+      if (active) {
+        transfer.current = undefined;
+        if (active.sink.suspend) await active.sink.suspend(active.expectedIndex).catch(() => undefined);
+        else await active.sink.abort().catch(() => undefined);
+      }
+      for (const plan of transfer.resumed.values()) await plan.sink.suspend?.(plan.chunks).catch(() => undefined);
+      transfer.resumed.clear();
+      this.finish({ state: "interrupted", transferId: transfer.transferId, error: text });
+    });
   }
 
   private emit(state: ReceiveState, detail?: { verificationCode?: string; sender?: DeviceInfo; reason?: string; error?: string }): void {
@@ -374,6 +468,12 @@ export class Receiver {
       void active.sink.abort().catch(() => undefined);
       this.transfer!.current = undefined;
     }
+    // Partial files handed back by `resume` but never opened are discarded on any failure, so an
+    // aborted transfer never leaves stale data that a later resume could trust.
+    if (this.transfer && result.state !== "interrupted") {
+      for (const plan of this.transfer.resumed.values()) void plan.sink.abort().catch(() => undefined);
+      this.transfer.resumed.clear();
+    }
     if (!this.connection.isClosed) this.connection.close();
 
     switch (result.state) {
@@ -385,6 +485,9 @@ export class Receiver {
         break;
       case "cancelled":
         this.emit("cancelled");
+        break;
+      case "interrupted":
+        this.emit("interrupted", { error: result.error });
         break;
       case "error":
         this.emit("error", { error: result.error });

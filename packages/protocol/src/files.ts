@@ -20,6 +20,12 @@ export interface FileSink {
   write(data: Uint8Array): Promise<void>;
   finish(): Promise<string>;
   abort(): Promise<void>;
+  /**
+   * Called instead of `abort()` when the connection is lost mid-file. `chunks` is how many whole
+   * chunks, counted from the start, were written. A sink that can continue later keeps the partial
+   * data and remembers `chunks`. Sinks without this method are aborted, as before.
+   */
+  suspend?(chunks: number): Promise<void>;
 }
 
 export function chunkCountFor(size: number, chunkSize: number): number {

@@ -225,9 +225,9 @@ export class TransferHub {
         this.finish(id, "done", null);
         return;
       }
-      const reason = result.state === "error" ? result.error : result.state === "declined" ? result.reason : null;
+      const reason = result.state === "error" || result.state === "interrupted" ? result.error : result.state === "declined" ? result.reason : null;
       this.recordFailure(live, result.state === "declined" ? "declined" : result.state === "cancelled" ? "cancelled" : "error", reason);
-      this.finish(id, result.state, reason);
+      this.finish(id, result.state === "interrupted" ? "error" : result.state, reason);
     });
   }
 
@@ -403,9 +403,9 @@ export class TransferHub {
         this.finish(id, "done", null);
         return;
       }
-      const reason = result.state === "error" ? result.error : result.state === "declined" ? result.reason : null;
+      const reason = result.state === "error" || result.state === "interrupted" ? result.error : result.state === "declined" ? result.reason : null;
       this.recordFailure(live, result.state === "declined" ? "declined" : result.state === "cancelled" ? "cancelled" : "error", reason);
-      this.finish(id, result.state, reason);
+      this.finish(id, result.state === "interrupted" ? "error" : result.state, reason);
     });
   }
 
@@ -556,11 +556,20 @@ function mapReceiveState(state: ReceiveState): TransferState {
       return "waiting";
     case "receiving":
       return "receiving";
+    case "interrupted":
+      return "error";
     default:
       return state;
   }
 }
 
 function mapSendState(state: SendState): TransferState {
-  return state === "preparing" ? "preparing" : state;
+  switch (state) {
+    case "preparing":
+      return "preparing";
+    case "interrupted":
+      return "error";
+    default:
+      return state;
+  }
 }

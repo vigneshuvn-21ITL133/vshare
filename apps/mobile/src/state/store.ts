@@ -36,6 +36,21 @@ const STATE_FILE = "vshare-state.json";
 const OFFER_TIMEOUT_MS = 60_000;
 const HISTORY_LIMIT = 500;
 
+function mapReceiveState(state: ReceiveState): TransferState {
+  switch (state) {
+    case "offer":
+      return "waiting";
+    case "interrupted":
+      return "error";
+    default:
+      return state;
+  }
+}
+
+function mapSendState(state: SendState): TransferState {
+  return state === "interrupted" ? "error" : state;
+}
+
 interface Live {
   view: TransferView;
   pause(): void;
@@ -257,7 +272,7 @@ export const useStore = create<AppState>((set, get) => {
       onState: (state: ReceiveState, detail) => {
         if (detail?.sender) entry.view.peer = detail.sender.name;
         if (detail?.verificationCode) entry.view.verificationCode = detail.verificationCode;
-        setState(entry, state === "offer" ? "waiting" : (state as TransferState));
+        setState(entry, mapReceiveState(state));
       },
       onProgress: (progress) => {
         entry.view.currentFile = progress.fileName;
@@ -279,10 +294,10 @@ export const useStore = create<AppState>((set, get) => {
         finish(id, "done", null);
         return;
       }
-      const reason = result.state === "error" ? result.error : result.state === "declined" ? result.reason : null;
+      const reason = result.state === "error" || result.state === "interrupted" ? result.error : result.state === "declined" ? result.reason : null;
       const status = result.state === "declined" ? "declined" : result.state === "cancelled" ? "cancelled" : "error";
       failureRow(entry, status, reason, savedLocations[0] ?? null);
-      finish(id, result.state, reason);
+      finish(id, result.state === "interrupted" ? "error" : result.state, reason);
     });
   };
 
@@ -299,7 +314,7 @@ export const useStore = create<AppState>((set, get) => {
       pairToken: token,
       onState: (state: SendState, detail) => {
         if (detail?.verificationCode) entry.view.verificationCode = detail.verificationCode;
-        setState(entry, state as TransferState);
+        setState(entry, mapSendState(state));
       },
       onProgress: (progress) => {
         entry.view.currentFile = progress.fileName;
@@ -320,10 +335,10 @@ export const useStore = create<AppState>((set, get) => {
         finish(id, "done", null);
         return;
       }
-      const reason = result.state === "error" ? result.error : result.state === "declined" ? result.reason : null;
+      const reason = result.state === "error" || result.state === "interrupted" ? result.error : result.state === "declined" ? result.reason : null;
       const status = result.state === "declined" ? "declined" : result.state === "cancelled" ? "cancelled" : "error";
       failureRow(entry, status, reason, null);
-      finish(id, result.state, reason);
+      finish(id, result.state === "interrupted" ? "error" : result.state, reason);
     });
 
     return { ok: true };

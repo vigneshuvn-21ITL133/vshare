@@ -43,10 +43,31 @@ export const Offer = z.object({
   transferId,
   files: z.array(FileMeta).min(1).max(10_000),
   totalBytes: z.number().int().nonnegative(),
+  /**
+   * Set when this offer continues an interrupted transfer. `transferId` is then the id of the
+   * interrupted transfer. The receiver still asks its user for approval.
+   */
+  resume: z.boolean().optional(),
 });
 export type Offer = z.infer<typeof Offer>;
 
-export const Accept = z.object({ type: z.literal("ACCEPT"), transferId });
+/** What the receiver already holds of one file of a resumed transfer. */
+export const ResumeEntry = z.object({
+  fileId: z.string().min(1).max(64),
+  /** Chunks already stored, counted from chunk 0 with no gaps. */
+  chunks: z.number().int().nonnegative(),
+  /** The file was finished earlier. The sender skips it entirely. */
+  done: z.boolean(),
+});
+export type ResumeEntry = z.infer<typeof ResumeEntry>;
+
+export const Accept = z.object({
+  type: z.literal("ACCEPT"),
+  transferId,
+  /** Present only in reply to an offer with `resume: true`. Files not listed start from zero. */
+  resume: z.array(ResumeEntry).max(10_000).optional(),
+});
+export type AcceptMessage = z.infer<typeof Accept>;
 export const Reject = z.object({
   type: z.literal("REJECT"),
   transferId: transferId.optional(),
