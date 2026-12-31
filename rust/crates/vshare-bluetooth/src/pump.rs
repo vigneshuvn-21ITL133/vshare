@@ -43,7 +43,13 @@ impl Teardown {
 
 /// `read` returns 0 at end of stream. `close` must make a blocked `read` or `write` return.
 /// `on_end` runs once, after both directions have stopped.
-pub fn bridge<R, W, C, E>(handle: Handle, mut read: R, mut write: W, close: C, on_end: E) -> BtStream
+pub fn bridge<R, W, C, E>(
+    handle: Handle,
+    mut read: R,
+    mut write: W,
+    close: C,
+    on_end: E,
+) -> BtStream
 where
     R: FnMut(&mut [u8]) -> io::Result<usize> + Send + 'static,
     W: FnMut(&[u8]) -> io::Result<()> + Send + 'static,
@@ -68,7 +74,10 @@ where
                 match read(&mut buffer) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
-                        if reader_handle.block_on(pump_rx.write_all(&buffer[..n])).is_err() {
+                        if reader_handle
+                            .block_on(pump_rx.write_all(&buffer[..n]))
+                            .is_err()
+                        {
                             break; // the app dropped its end
                         }
                     }
@@ -102,7 +111,10 @@ where
 }
 
 pub fn format_address(address: u64) -> String {
-    (0..6).map(|i| format!("{:02X}", (address >> (8 * (5 - i))) & 0xFF)).collect::<Vec<_>>().join(":")
+    (0..6)
+        .map(|i| format!("{:02X}", (address >> (8 * (5 - i))) & 0xFF))
+        .collect::<Vec<_>>()
+        .join(":")
 }
 
 pub fn parse_address(text: &str) -> Result<u64, String> {

@@ -14,7 +14,11 @@ pub fn parse_target(target: &str) -> Result<Target, String> {
     let trimmed = target.trim();
     if trimmed.starts_with("vshare://") {
         return match decode_pair_uri(trimmed) {
-            Some(invite) => Ok(Target { host: invite.host, port: invite.port, token: Some(invite.token) }),
+            Some(invite) => Ok(Target {
+                host: invite.host,
+                port: invite.port,
+                token: Some(invite.token),
+            }),
             None => Err("That pairing link is not valid or is incomplete.".into()),
         };
     }
@@ -23,7 +27,10 @@ pub fn parse_target(target: &str) -> Result<Target, String> {
         Some((host, port)) => (host, Some(port)),
         None => (trimmed, None),
     };
-    let host_ok = !host.is_empty() && host.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+    let host_ok = !host.is_empty()
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
     if !host_ok {
         return Err(invalid());
     }
@@ -40,7 +47,11 @@ pub fn parse_target(target: &str) -> Result<Target, String> {
             value as u16
         }
     };
-    Ok(Target { host: host.to_owned(), port, token: None })
+    Ok(Target {
+        host: host.to_owned(),
+        port,
+        token: None,
+    })
 }
 
 #[cfg(test)]
@@ -56,11 +67,25 @@ mod tests {
 
     #[test]
     fn rejects_bad_input() {
-        for bad in ["", "bad host", "host:", "host:abc", "host:123456", "a:b:c", "http://x"] {
+        for bad in [
+            "",
+            "bad host",
+            "host:",
+            "host:abc",
+            "host:123456",
+            "a:b:c",
+            "http://x",
+        ] {
             assert!(parse_target(bad).is_err(), "{bad}");
         }
-        assert_eq!(parse_target("h:0").unwrap_err(), "The port number is out of range.");
-        assert_eq!(parse_target("h:65536").unwrap_err(), "The port number is out of range.");
+        assert_eq!(
+            parse_target("h:0").unwrap_err(),
+            "The port number is out of range."
+        );
+        assert_eq!(
+            parse_target("h:65536").unwrap_err(),
+            "The port number is out of range."
+        );
         assert!(parse_target("vshare://nonsense").is_err());
     }
 

@@ -12,7 +12,11 @@ use vshare_protocol::{safe_relative_segments, FileSink, FileSource, MAX_FILES_PE
 use crate::model::PickedFile;
 
 pub fn mime_for(name: &str) -> &'static str {
-    let ext = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let ext = Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
     match ext.as_str() {
         "txt" => "text/plain",
         "pdf" => "application/pdf",
@@ -28,7 +32,9 @@ pub fn mime_for(name: &str) -> &'static str {
 }
 
 fn file_name_of(path: &Path) -> String {
-    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 /// Turns picked paths into sendable files. A folder becomes all of its files, named relative to the
@@ -38,9 +44,15 @@ pub async fn expand_paths(paths: &[String]) -> Result<Vec<PickedFile>, String> {
     let mut out = Vec::new();
     for path in paths {
         let path = PathBuf::from(path);
-        let info = fs::metadata(&path).await.map_err(|e| format!("{}: {e}", file_name_of(&path)))?;
+        let info = fs::metadata(&path)
+            .await
+            .map_err(|e| format!("{}: {e}", file_name_of(&path)))?;
         if info.is_file() {
-            out.push(PickedFile { path: path.to_string_lossy().into_owned(), name: file_name_of(&path), size: info.len() });
+            out.push(PickedFile {
+                path: path.to_string_lossy().into_owned(),
+                name: file_name_of(&path),
+                size: info.len(),
+            });
         } else if info.is_dir() {
             let root = file_name_of(&path);
             let before = out.len();
@@ -52,7 +64,9 @@ pub async fn expand_paths(paths: &[String]) -> Result<Vec<PickedFile>, String> {
             return Err(format!("{} is not a file or folder.", file_name_of(&path)));
         }
         if out.len() > MAX_FILES_PER_OFFER {
-            return Err(format!("Too many files. Send at most {MAX_FILES_PER_OFFER} at a time."));
+            return Err(format!(
+                "Too many files. Send at most {MAX_FILES_PER_OFFER} at a time."
+            ));
         }
     }
     Ok(out)
@@ -62,7 +76,9 @@ async fn walk(dir: &Path, prefix: &str, out: &mut Vec<PickedFile>) -> Result<(),
     // An explicit stack avoids deep async recursion on deeply nested folders.
     let mut stack = vec![(dir.to_path_buf(), prefix.to_owned())];
     while let Some((dir, prefix)) = stack.pop() {
-        let mut entries = fs::read_dir(&dir).await.map_err(|e| format!("{}: {e}", file_name_of(&dir)))?;
+        let mut entries = fs::read_dir(&dir)
+            .await
+            .map_err(|e| format!("{}: {e}", file_name_of(&dir)))?;
         let mut children = Vec::new();
         while let Some(entry) = entries.next_entry().await.map_err(|e| e.to_string())? {
             children.push(entry);
@@ -82,9 +98,15 @@ async fn walk(dir: &Path, prefix: &str, out: &mut Vec<PickedFile>) -> Result<(),
                     return Err(format!("\"{entry_name}\" has a name that cannot be sent."));
                 }
                 let info = entry.metadata().await.map_err(|e| e.to_string())?;
-                out.push(PickedFile { path: entry.path().to_string_lossy().into_owned(), name, size: info.len() });
+                out.push(PickedFile {
+                    path: entry.path().to_string_lossy().into_owned(),
+                    name,
+                    size: info.len(),
+                });
                 if out.len() > MAX_FILES_PER_OFFER {
-                    return Err(format!("Too many files. Send at most {MAX_FILES_PER_OFFER} at a time."));
+                    return Err(format!(
+                        "Too many files. Send at most {MAX_FILES_PER_OFFER} at a time."
+                    ));
                 }
             }
         }
@@ -103,10 +125,19 @@ impl FsSource {
     pub async fn open(path: &Path, display_name: Option<&str>) -> io::Result<Arc<Self>> {
         let info = fs::metadata(path).await?;
         if !info.is_file() {
-            return Err(io::Error::other(format!("{} is not a regular file", file_name_of(path))));
+            return Err(io::Error::other(format!(
+                "{} is not a regular file",
+                file_name_of(path)
+            )));
         }
-        let name = display_name.map(str::to_owned).unwrap_or_else(|| file_name_of(path));
-        Ok(Arc::new(Self { path: path.to_path_buf(), name, size: info.len() }))
+        let name = display_name
+            .map(str::to_owned)
+            .unwrap_or_else(|| file_name_of(path));
+        Ok(Arc::new(Self {
+            path: path.to_path_buf(),
+            name,
+            size: info.len(),
+        }))
     }
 }
 
@@ -137,8 +168,14 @@ pub fn unique_path(dir: &Path, name: &str) -> PathBuf {
         return candidate;
     }
     let path = Path::new(name);
-    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let ext = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let ext = path
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
     (2..)
         .map(|n| dir.join(format!("{stem} ({n}){ext}")))
         .find(|candidate| !candidate.exists())
@@ -150,13 +187,27 @@ pub fn sanitize_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or("");
     let cleaned: String = base
         .chars()
-        .map(|c| if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || (c as u32) < 0x20 { '_' } else { c })
+        .map(|c| {
+            if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+                || (c as u32) < 0x20
+            {
+                '_'
+            } else {
+                c
+            }
+        })
         .collect();
     let cleaned = cleaned.trim_end_matches(['.', ' ']).to_owned();
     let stem = cleaned.split('.').next().unwrap_or("").to_ascii_lowercase();
     let reserved = matches!(stem.as_str(), "con" | "prn" | "aux" | "nul")
-        || (stem.len() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) && stem.as_bytes()[3].is_ascii_digit());
-    let safe = if cleaned.is_empty() || reserved { format!("file_{cleaned}") } else { cleaned };
+        || (stem.len() == 4
+            && (stem.starts_with("com") || stem.starts_with("lpt"))
+            && stem.as_bytes()[3].is_ascii_digit());
+    let safe = if cleaned.is_empty() || reserved {
+        format!("file_{cleaned}")
+    } else {
+        cleaned
+    };
     safe.chars().take(200).collect()
 }
 
@@ -168,9 +219,16 @@ pub struct FsSink {
 /// Creates the destination for an incoming file. A relative name such as `Trip/day1/a.txt` creates
 /// the folders under `dir`. Every segment is checked and sanitized, so nothing lands outside `dir`.
 pub async fn open_sink_in(dir: &str, name: &str) -> io::Result<(Box<dyn FileSink>, String)> {
-    let segments = safe_relative_segments(name)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("Refusing an unsafe file name: {name}")))?;
-    let parts: Vec<String> = segments.iter().map(|segment| sanitize_name(segment)).collect();
+    let segments = safe_relative_segments(name).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("Refusing an unsafe file name: {name}"),
+        )
+    })?;
+    let parts: Vec<String> = segments
+        .iter()
+        .map(|segment| sanitize_name(segment))
+        .collect();
     let mut folder = PathBuf::from(dir);
     for part in &parts[..parts.len() - 1] {
         folder.push(part);
@@ -182,8 +240,17 @@ pub async fn open_sink_in(dir: &str, name: &str) -> io::Result<(Box<dyn FileSink
     let last = parts.last().expect("a safe name has at least one segment");
     // create_new closes the gap between choosing a free name and creating it.
     for attempt in 0..100 {
-        let path = if attempt == 0 { unique_path(&folder, last) } else { unique_path(&folder, &format!("{attempt}-{last}")) };
-        match OpenOptions::new().write(true).create_new(true).open(&path).await {
+        let path = if attempt == 0 {
+            unique_path(&folder, last)
+        } else {
+            unique_path(&folder, &format!("{attempt}-{last}"))
+        };
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .await
+        {
             Ok(file) => {
                 let location = path.to_string_lossy().into_owned();
                 return Ok((Box::new(FsSink { file, path }), location));
@@ -265,12 +332,20 @@ mod tests {
         std::fs::write(trip.join("b.txt"), b"xy").unwrap();
         std::fs::create_dir_all(dir.path().join("empty")).unwrap();
 
-        let files = expand_paths(&[trip.to_string_lossy().into_owned()]).await.unwrap();
+        let files = expand_paths(&[trip.to_string_lossy().into_owned()])
+            .await
+            .unwrap();
         let names: Vec<_> = files.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, ["Trip/b.txt", "Trip/day1/a.txt"]);
-        assert!(expand_paths(&[dir.path().join("empty").to_string_lossy().into_owned()]).await.is_err());
+        assert!(
+            expand_paths(&[dir.path().join("empty").to_string_lossy().into_owned()])
+                .await
+                .is_err()
+        );
 
-        let source = FsSource::open(&trip.join("day1/a.txt"), Some("Trip/day1/a.txt")).await.unwrap();
+        let source = FsSource::open(&trip.join("day1/a.txt"), Some("Trip/day1/a.txt"))
+            .await
+            .unwrap();
         assert_eq!(source.read(3, 4).await.unwrap(), b"3456");
         assert_eq!(source.read(8, 100).await.unwrap(), b"89");
     }

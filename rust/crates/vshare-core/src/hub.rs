@@ -12,10 +12,10 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use vshare_protocol::{
-    encode_pair_uri, random_hex, safe_relative_segments, DeviceInfo, FileMeta, FileSink, FileSource, Hello, Offer,
-    OfferContext, PairInvite, ReceiveProgress, ReceiveResult, ReceiveState, Receiver, ReceiverDelegate, ReceiverHandle,
-    SendProgress, SendResult, SendState, Sender, SenderHandle, SenderOptions, StateDetail, MAX_FILES_PER_OFFER,
-    PAIR_TOKEN_TTL,
+    encode_pair_uri, random_hex, safe_relative_segments, DeviceInfo, FileMeta, FileSink,
+    FileSource, Hello, Offer, OfferContext, PairInvite, ReceiveProgress, ReceiveResult,
+    ReceiveState, Receiver, ReceiverDelegate, ReceiverHandle, SendProgress, SendResult, SendState,
+    Sender, SenderHandle, SenderOptions, StateDetail, MAX_FILES_PER_OFFER, PAIR_TOKEN_TTL,
 };
 
 use crate::model::*;
@@ -95,7 +95,15 @@ impl Hub {
         bluetooth: Option<Arc<dyn BluetoothProvider>>,
         on_change: Arc<dyn Fn(Snapshot) + Send + Sync>,
     ) -> Self {
-        Self { inner: Arc::new(Inner { store, platform, bluetooth, on_change, state: Mutex::new(State::default()) }) }
+        Self {
+            inner: Arc::new(Inner {
+                store,
+                platform,
+                bluetooth,
+                on_change,
+                state: Mutex::new(State::default()),
+            }),
+        }
     }
 
     pub fn store(&self) -> &Arc<Store> {
@@ -112,7 +120,11 @@ impl Hub {
 
     fn device(&self) -> DeviceInfo {
         let settings = self.inner.store.settings();
-        DeviceInfo { id: settings.device_id, name: settings.device_name, platform: self.inner.platform.device_platform() }
+        DeviceInfo {
+            id: settings.device_id,
+            name: settings.device_name,
+            platform: self.inner.platform.device_platform(),
+        }
     }
 
     // ---------- listening and pairing ----------
@@ -129,14 +141,20 @@ impl Hub {
                 let task = tokio::spawn(accept_loop(self.clone(), listener, cancel.clone()));
                 {
                     let mut state = self.state();
-                    state.listener = Some(Listener { cancel, port: bound, task });
+                    state.listener = Some(Listener {
+                        cancel,
+                        port: bound,
+                        task,
+                    });
                     state.listen_error = None;
                 }
                 self.issue_pair_token();
             }
             Err(error) => {
                 let text = match error.kind() {
-                    io::ErrorKind::AddrInUse => format!("Port {port} is already in use. Pick another port in Settings."),
+                    io::ErrorKind::AddrInUse => {
+                        format!("Port {port} is already in use. Pick another port in Settings.")
+                    }
                     _ => error.to_string(),
                 };
                 let mut state = self.state();
@@ -200,7 +218,11 @@ impl Hub {
     #[doc(hidden)]
     pub fn current_pair_token(&self) -> Option<String> {
         let state = self.state();
-        state.token.as_ref().filter(|t| now_ms() < t.expires_at).map(|t| t.value.clone())
+        state
+            .token
+            .as_ref()
+            .filter(|t| now_ms() < t.expires_at)
+            .map(|t| t.value.clone())
     }
 
     fn authorize(&self, hello: &Hello) -> bool {
@@ -228,7 +250,11 @@ impl Hub {
     fn listen_info(&self, state: &mut State) -> ListenInfo {
         let host = primary_address();
         let settings = self.inner.store.settings();
-        let port = state.listener.as_ref().map(|l| l.port).unwrap_or(settings.port);
+        let port = state
+            .listener
+            .as_ref()
+            .map(|l| l.port)
+            .unwrap_or(settings.port);
         let active = state.token.as_ref().filter(|t| now_ms() < t.expires_at);
         let pair_uri = match (&state.listener, &host, active) {
             (Some(_), Some(host), Some(token)) => Some(encode_pair_uri(&PairInvite {
@@ -264,9 +290,18 @@ impl Hub {
     fn handle_incoming(&self, stream: BtOrTcp, bluetooth_peer: Option<String>) {
         let id = new_id();
         let via_bluetooth = bluetooth_peer.is_some();
-        self.register(&id, Direction::Receive, bluetooth_peer.unwrap_or_else(|| "Connecting...".into()), &[]);
+        self.register(
+            &id,
+            Direction::Receive,
+            bluetooth_peer.unwrap_or_else(|| "Connecting...".into()),
+            &[],
+        );
 
-        let delegate = Arc::new(HubDelegate { hub: self.clone(), id: id.clone(), via_bluetooth });
+        let delegate = Arc::new(HubDelegate {
+            hub: self.clone(),
+            id: id.clone(),
+            via_bluetooth,
+        });
         let receiver = Receiver::new(self.device(), delegate);
         self.set_control(&id, Control::Receive(receiver.handle()));
 
@@ -295,7 +330,12 @@ impl Hub {
     }
 
     async fn ask_user(&self, id: &str, offer: &Offer, peer: &str, code: &str) -> bool {
-        let names: Vec<String> = offer.files.iter().take(VIEW_NAME_LIMIT).map(|f| f.name.clone()).collect();
+        let names: Vec<String> = offer
+            .files
+            .iter()
+            .take(VIEW_NAME_LIMIT)
+            .map(|f| f.name.clone())
+            .collect();
         let offer_id = new_id();
         let (tx, rx) = oneshot::channel();
         {
@@ -318,11 +358,16 @@ impl Hub {
                 reply: Some(tx),
             });
         }
-        self.inner.platform.notify(HubEvent::Offer { peer: peer.to_owned(), file_count: offer.files.len() });
+        self.inner.platform.notify(HubEvent::Offer {
+            peer: peer.to_owned(),
+            file_count: offer.files.len(),
+        });
         self.emit_now();
 
         let accepted = matches!(tokio::time::timeout(OFFER_TIMEOUT, rx).await, Ok(Ok(true)));
-        self.state().offers.retain(|waiter| waiter.offer.id != offer_id);
+        self.state()
+            .offers
+            .retain(|waiter| waiter.offer.id != offer_id);
         self.emit_now();
         accepted
     }
@@ -330,7 +375,11 @@ impl Hub {
     pub fn respond_offer(&self, offer_id: &str, accept: bool) {
         let reply = {
             let mut state = self.state();
-            state.offers.iter_mut().find(|w| w.offer.id == offer_id).and_then(|w| w.reply.take())
+            state
+                .offers
+                .iter_mut()
+                .find(|w| w.offer.id == offer_id)
+                .and_then(|w| w.reply.take())
         };
         if let Some(reply) = reply {
             let _ = reply.send(accept);
@@ -349,40 +398,73 @@ impl Hub {
             Err(error) => return Outcome::Err(error),
         };
         let address = format!("{}:{}", parsed.host, parsed.port);
-        let stream = match tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect((parsed.host.as_str(), parsed.port))).await {
+        let stream = match tokio::time::timeout(
+            CONNECT_TIMEOUT,
+            TcpStream::connect((parsed.host.as_str(), parsed.port)),
+        )
+        .await
+        {
             Ok(Ok(stream)) => stream,
             Ok(Err(error)) => return Outcome::Err(format!("Could not reach {address}. {error}")),
-            Err(_) => return Outcome::Err(format!("Could not reach {address} within {} seconds.", CONNECT_TIMEOUT.as_secs())),
+            Err(_) => {
+                return Outcome::Err(format!(
+                    "Could not reach {address} within {} seconds.",
+                    CONNECT_TIMEOUT.as_secs()
+                ))
+            }
         };
         let _ = stream.set_nodelay(true);
         self.start_outgoing(BtOrTcp::Tcp(stream), address, files, parsed.token);
         Outcome::Ok
     }
 
-    async fn prepare_files(&self, items: &[PickedFile]) -> Result<Vec<Arc<dyn FileSource>>, String> {
+    async fn prepare_files(
+        &self,
+        items: &[PickedFile],
+    ) -> Result<Vec<Arc<dyn FileSource>>, String> {
         if items.is_empty() {
             return Err("Choose at least one file to send.".into());
         }
         if items.len() > MAX_FILES_PER_OFFER {
-            return Err(format!("Send at most {MAX_FILES_PER_OFFER} files at a time."));
+            return Err(format!(
+                "Send at most {MAX_FILES_PER_OFFER} files at a time."
+            ));
         }
-        if items.iter().any(|item| safe_relative_segments(&item.name).is_none()) {
+        if items
+            .iter()
+            .any(|item| safe_relative_segments(&item.name).is_none())
+        {
             return Err("A file has a name that cannot be sent. Rename it and try again.".into());
         }
         let mut files = Vec::with_capacity(items.len());
         for item in items {
-            files.push(self.inner.platform.open_source(item).await.map_err(|e| format!("{}: {e}", item.name))?);
+            files.push(
+                self.inner
+                    .platform
+                    .open_source(item)
+                    .await
+                    .map_err(|e| format!("{}: {e}", item.name))?,
+            );
         }
         Ok(files)
     }
 
     /// Runs one outgoing transfer over an open stream. Wi-Fi and Bluetooth both end up here.
-    fn start_outgoing(&self, stream: BtOrTcp, peer: String, files: Vec<Arc<dyn FileSource>>, pair_token: Option<String>) {
+    fn start_outgoing(
+        &self,
+        stream: BtOrTcp,
+        peer: String,
+        files: Vec<Arc<dyn FileSource>>,
+        pair_token: Option<String>,
+    ) {
         let id = new_id();
         let names: Vec<String> = files.iter().map(|f| f.name().to_owned()).collect();
         self.register(&id, Direction::Send, peer, &names);
         let total: u64 = files.iter().map(|f| f.size()).sum();
-        let sizes: Vec<(String, u64)> = files.iter().map(|f| (f.name().to_owned(), f.size())).collect();
+        let sizes: Vec<(String, u64)> = files
+            .iter()
+            .map(|f| (f.name().to_owned(), f.size()))
+            .collect();
         self.with_live(&id, |live| live.view.total_bytes = total);
 
         let mut options = SenderOptions::new(self.device(), files);
@@ -418,7 +500,9 @@ impl Hub {
             };
             match result {
                 SendResult::Done => {
-                    let peer = hub.with_live(&id, |live| live.view.peer.clone()).unwrap_or_default();
+                    let peer = hub
+                        .with_live(&id, |live| live.view.peer.clone())
+                        .unwrap_or_default();
                     for (name, size) in sizes {
                         hub.inner.store.add_history(HistoryEntry {
                             id: new_id(),
@@ -451,7 +535,9 @@ impl Hub {
 
     pub fn transfer_action(&self, id: &str, action: TransferAction) {
         let mut state = self.state();
-        let Some(live) = state.live.iter_mut().find(|l| l.view.id == id) else { return };
+        let Some(live) = state.live.iter_mut().find(|l| l.view.id == id) else {
+            return;
+        };
         match action {
             TransferAction::Pause => {
                 live.view.paused = true;
@@ -483,21 +569,24 @@ impl Hub {
 
     /// Starts accepting phones over Bluetooth. The phone must already be paired in the OS.
     pub async fn start_bluetooth(&self) {
-        let Some(provider) = self.inner.bluetooth.clone() else { return };
+        let Some(provider) = self.inner.bluetooth.clone() else {
+            return;
+        };
         if self.state().bt_accepting {
             return;
         }
         let hub = self.clone();
-        let on_connection: crate::platform::BtConnectionHandler = Arc::new(move |stream: BtStream, peer: BluetoothDeviceInfo| {
-            let label = if !peer.name.is_empty() {
-                peer.name
-            } else if !peer.address.is_empty() {
-                peer.address
-            } else {
-                "Bluetooth phone".into()
-            };
-            hub.handle_incoming(BtOrTcp::Bt(stream), Some(label));
-        });
+        let on_connection: crate::platform::BtConnectionHandler =
+            Arc::new(move |stream: BtStream, peer: BluetoothDeviceInfo| {
+                let label = if !peer.name.is_empty() {
+                    peer.name
+                } else if !peer.address.is_empty() {
+                    peer.address
+                } else {
+                    "Bluetooth phone".into()
+                };
+                hub.handle_incoming(BtOrTcp::Bt(stream), Some(label));
+            });
         let hub = self.clone();
         let on_failure: crate::platform::BtFailureHandler = Arc::new(move |message: String| {
             {
@@ -525,7 +614,9 @@ impl Hub {
     }
 
     pub async fn stop_bluetooth(&self) {
-        let Some(provider) = self.inner.bluetooth.clone() else { return };
+        let Some(provider) = self.inner.bluetooth.clone() else {
+            return;
+        };
         self.state().bt_accepting = false;
         let _ = provider.stop_listen().await; // the provider may already be gone; nothing listens either way
         self.emit_now();
@@ -533,7 +624,9 @@ impl Hub {
 
     pub async fn bluetooth_paired(&self) -> BluetoothPairedResult {
         let Some(provider) = &self.inner.bluetooth else {
-            return BluetoothPairedResult::Err { error: "Bluetooth is not available on this device.".into() };
+            return BluetoothPairedResult::Err {
+                error: "Bluetooth is not available on this device.".into(),
+            };
         };
         match provider.paired().await {
             Ok(devices) => BluetoothPairedResult::Ok { devices },
@@ -554,7 +647,9 @@ impl Hub {
                 self.start_outgoing(BtOrTcp::Bt(stream), address.to_owned(), files, None);
                 Outcome::Ok
             }
-            Err(error) => Outcome::Err(format!("Could not reach the device over Bluetooth. {error}")),
+            Err(error) => Outcome::Err(format!(
+                "Could not reach the device over Bluetooth. {error}"
+            )),
         }
     }
 
@@ -568,7 +663,10 @@ impl Hub {
         Snapshot {
             settings,
             listen,
-            local_addresses: local_addresses().into_iter().map(|entry| entry.address).collect(),
+            local_addresses: local_addresses()
+                .into_iter()
+                .map(|entry| entry.address)
+                .collect(),
             transfers: state.live.iter().map(|live| live.view.clone()).collect(),
             history,
             offers: state.offers.iter().map(|w| w.offer.clone()).collect(),
@@ -589,7 +687,10 @@ impl Hub {
     fn emit_progress(&self) {
         let wait = {
             let mut state = self.state();
-            let since = state.last_emit.map(|t| t.elapsed()).unwrap_or(PROGRESS_INTERVAL);
+            let since = state
+                .last_emit
+                .map(|t| t.elapsed())
+                .unwrap_or(PROGRESS_INTERVAL);
             if since >= PROGRESS_INTERVAL {
                 None
             } else if state.progress_timer_set {
@@ -624,13 +725,21 @@ impl Hub {
             total_bytes: 0,
             bytes_done: 0,
             current_file: None,
-            state: if direction == Direction::Send { TransferState::Connecting } else { TransferState::Waiting },
+            state: if direction == Direction::Send {
+                TransferState::Connecting
+            } else {
+                TransferState::Waiting
+            },
             paused: false,
             verification_code: None,
             error: None,
             started_at: now_ms(),
         };
-        self.state().live.push(Live { view, locations: Vec::new(), control: Control::None });
+        self.state().live.push(Live {
+            view,
+            locations: Vec::new(),
+            control: Control::None,
+        });
         self.emit_now();
     }
 
@@ -646,9 +755,24 @@ impl Hub {
     /// One history row for a transfer that did not complete, so failures are visible.
     fn record_failure(&self, id: &str, status: HistoryStatus, reason: Option<&str>) {
         let Some(row) = self.with_live(id, |live| {
-            let shown = live.view.file_names.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
-            let more = if live.view.file_count > 3 { format!(" and {} more", live.view.file_count - 3) } else { String::new() };
-            let names = if live.view.file_names.is_empty() { "(no files)".to_owned() } else { format!("{shown}{more}") };
+            let shown = live
+                .view
+                .file_names
+                .iter()
+                .take(3)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ");
+            let more = if live.view.file_count > 3 {
+                format!(" and {} more", live.view.file_count - 3)
+            } else {
+                String::new()
+            };
+            let names = if live.view.file_names.is_empty() {
+                "(no files)".to_owned()
+            } else {
+                format!("{shown}{more}")
+            };
             HistoryEntry {
                 id: new_id(),
                 direction: live.view.direction,
@@ -671,11 +795,17 @@ impl Hub {
     fn finish(&self, id: &str, terminal: TransferState, reason: Option<String>) {
         let removed = {
             let mut state = self.state();
-            state.live.iter().position(|l| l.view.id == id).map(|index| state.live.remove(index))
+            state
+                .live
+                .iter()
+                .position(|l| l.view.id == id)
+                .map(|index| state.live.remove(index))
         };
         let Some(mut live) = removed else { return };
         live.view.state = terminal;
-        live.view.error = matches!(terminal, TransferState::Error | TransferState::Declined).then_some(reason).flatten();
+        live.view.error = matches!(terminal, TransferState::Error | TransferState::Declined)
+            .then_some(reason)
+            .flatten();
         if terminal == TransferState::Done {
             self.inner.platform.notify(HubEvent::Done {
                 send: live.view.direction == Direction::Send,
@@ -728,13 +858,25 @@ impl ReceiverDelegate for HubDelegate {
     }
 
     async fn on_offer(&self, offer: &Offer, context: &OfferContext) -> bool {
-        self.hub.ask_user(&self.id, offer, &context.sender.name, &context.verification_code).await
+        self.hub
+            .ask_user(
+                &self.id,
+                offer,
+                &context.sender.name,
+                &context.verification_code,
+            )
+            .await
     }
 
-    async fn open_sink(&self, meta: &FileMeta, _transfer_id: &str) -> io::Result<Box<dyn FileSink>> {
+    async fn open_sink(
+        &self,
+        meta: &FileMeta,
+        _transfer_id: &str,
+    ) -> io::Result<Box<dyn FileSink>> {
         let dir = self.hub.inner.store.settings().download_dir;
         let opened = self.hub.inner.platform.open_sink(&dir, &meta.name).await?;
-        self.hub.with_live(&self.id, |live| live.locations.push(opened.location));
+        self.hub
+            .with_live(&self.id, |live| live.locations.push(opened.location));
         Ok(opened.sink)
     }
 
@@ -770,7 +912,10 @@ impl ReceiverDelegate for HubDelegate {
     }
 
     fn on_file_complete(&self, meta: &FileMeta, location: &str) {
-        let peer = self.hub.with_live(&self.id, |live| live.view.peer.clone()).unwrap_or_default();
+        let peer = self
+            .hub
+            .with_live(&self.id, |live| live.view.peer.clone())
+            .unwrap_or_default();
         self.hub.inner.store.add_history(HistoryEntry {
             id: new_id(),
             direction: Direction::Receive,
@@ -811,6 +956,8 @@ fn qr_data_url(text: &str) -> Option<String> {
         .dark_color(svg::Color("#111111"))
         .light_color(svg::Color("#ffffff"))
         .build();
-    Some(format!("data:image/svg+xml;base64,{}", base64::engine::general_purpose::STANDARD.encode(svg)))
+    Some(format!(
+        "data:image/svg+xml;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(svg)
+    ))
 }
-

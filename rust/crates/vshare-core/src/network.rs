@@ -11,18 +11,40 @@ pub struct LocalAddress {
 /// Adapters that are usually virtual, mobile-data or local-only. Phones cannot reach a PC through
 /// these, and a phone's own mobile-data adapter is not where a PC would find it.
 const UNREACHABLE_ADAPTERS: &[&str] = &[
-    "virtual", "vethernet", "vmware", "vmnet", "virtualbox", "docker", "wsl", "hyper-v", "loopback", "tailscale",
-    "zerotier", "bluetooth", "default switch", "rmnet", "ccmni", "dummy", "tun", "veth", "br-",
+    "virtual",
+    "vethernet",
+    "vmware",
+    "vmnet",
+    "virtualbox",
+    "docker",
+    "wsl",
+    "hyper-v",
+    "loopback",
+    "tailscale",
+    "zerotier",
+    "bluetooth",
+    "default switch",
+    "rmnet",
+    "ccmni",
+    "dummy",
+    "tun",
+    "veth",
+    "br-",
 ];
 
 /// IPv4 addresses on non-loopback interfaces, best candidates first.
 pub fn local_addresses() -> Vec<LocalAddress> {
-    let Ok(interfaces) = if_addrs::get_if_addrs() else { return Vec::new() };
+    let Ok(interfaces) = if_addrs::get_if_addrs() else {
+        return Vec::new();
+    };
     let found = interfaces
         .into_iter()
         .filter(|interface| !interface.is_loopback())
         .filter_map(|interface| match interface.ip() {
-            IpAddr::V4(ip) => Some(LocalAddress { address: ip.to_string(), name: interface.name }),
+            IpAddr::V4(ip) => Some(LocalAddress {
+                address: ip.to_string(),
+                name: interface.name,
+            }),
             IpAddr::V6(_) => None,
         })
         .collect();
@@ -31,7 +53,10 @@ pub fn local_addresses() -> Vec<LocalAddress> {
 
 /// The address phones should connect to. `None` if there is no network.
 pub fn primary_address() -> Option<String> {
-    local_addresses().into_iter().next().map(|entry| entry.address)
+    local_addresses()
+        .into_iter()
+        .next()
+        .map(|entry| entry.address)
 }
 
 /// Real adapters beat virtual ones, and private LAN ranges beat everything else.
@@ -42,7 +67,14 @@ pub fn sort_candidates(mut entries: Vec<LocalAddress>) -> Vec<LocalAddress> {
 
 fn score(entry: &LocalAddress) -> u32 {
     let name = entry.name.to_lowercase();
-    let virtual_penalty = if UNREACHABLE_ADAPTERS.iter().any(|needle| name.contains(needle)) { 10 } else { 0 };
+    let virtual_penalty = if UNREACHABLE_ADAPTERS
+        .iter()
+        .any(|needle| name.contains(needle))
+    {
+        10
+    } else {
+        0
+    };
     virtual_penalty + rank(&entry.address)
 }
 
@@ -54,7 +86,11 @@ fn rank(address: &str) -> u32 {
         return 1;
     }
     if let Some(rest) = address.strip_prefix("172.") {
-        if let Some(second) = rest.split('.').next().and_then(|part| part.parse::<u8>().ok()) {
+        if let Some(second) = rest
+            .split('.')
+            .next()
+            .and_then(|part| part.parse::<u8>().ok())
+        {
             if (16..=31).contains(&second) {
                 return 2;
             }
@@ -68,7 +104,10 @@ mod tests {
     use super::*;
 
     fn entry(name: &str, address: &str) -> LocalAddress {
-        LocalAddress { address: address.into(), name: name.into() }
+        LocalAddress {
+            address: address.into(),
+            name: name.into(),
+        }
     }
 
     #[test]
@@ -91,12 +130,24 @@ mod tests {
             entry("eth4", "192.168.0.9"),
         ]);
         let order: Vec<_> = sorted.iter().map(|e| e.address.as_str()).collect();
-        assert_eq!(order, ["192.168.0.9", "10.1.1.1", "172.20.1.1", "8.8.4.4", "172.40.1.1"]);
+        assert_eq!(
+            order,
+            [
+                "192.168.0.9",
+                "10.1.1.1",
+                "172.20.1.1",
+                "8.8.4.4",
+                "172.40.1.1"
+            ]
+        );
     }
 
     #[test]
     fn mobile_data_adapter_is_last_resort() {
-        let sorted = sort_candidates(vec![entry("rmnet_data0", "10.64.1.2"), entry("wlan0", "192.168.43.1")]);
+        let sorted = sort_candidates(vec![
+            entry("rmnet_data0", "10.64.1.2"),
+            entry("wlan0", "192.168.43.1"),
+        ]);
         assert_eq!(sorted[0].name, "wlan0");
     }
 }

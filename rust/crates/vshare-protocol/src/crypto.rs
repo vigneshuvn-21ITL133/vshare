@@ -31,7 +31,10 @@ impl Keypair {
     pub fn from_secret_bytes(bytes: [u8; 32]) -> Self {
         let secret = StaticSecret::from(bytes);
         let public_key_hex = hex::encode(PublicKey::from(&secret).as_bytes());
-        Self { secret, public_key_hex }
+        Self {
+            secret,
+            public_key_hex,
+        }
     }
 
     pub fn public_key_hex(&self) -> &str {
@@ -80,7 +83,9 @@ pub fn derive_session(
     let shared = local.secret.diffie_hellman(&PublicKey::from(remote_bytes));
     // A low-order remote key would make the shared secret all zeros. Refuse it.
     if !shared.was_contributory() {
-        return Err(ProtocolError::Crypto("invalid private or public key received".into()));
+        return Err(ProtocolError::Crypto(
+            "invalid private or public key received".into(),
+        ));
     }
 
     let salt = sorted_concat(local_nonce, remote_nonce)?;
@@ -91,13 +96,21 @@ pub fn derive_session(
 
     let mut verify_input = Vec::new();
     verify_input.extend_from_slice(KDF_INFO_VERIFY.as_bytes());
-    verify_input.extend(sorted_concat(local.public_key_hex(), remote_public_key_hex)?);
+    verify_input.extend(sorted_concat(
+        local.public_key_hex(),
+        remote_public_key_hex,
+    )?);
     verify_input.extend_from_slice(shared.as_bytes());
     let digest = Sha256::digest(&verify_input);
     let number = u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]]) % 1_000_000;
 
-    let cipher = Aes256Gcm::new_from_slice(&*key).map_err(|_| ProtocolError::Crypto("bad key length".into()))?;
-    Ok(SessionKeys { key, cipher, verification_code: format!("{number:06}") })
+    let cipher = Aes256Gcm::new_from_slice(&*key)
+        .map_err(|_| ProtocolError::Crypto("bad key length".into()))?;
+    Ok(SessionKeys {
+        key,
+        cipher,
+        verification_code: format!("{number:06}"),
+    })
 }
 
 /// 12-byte GCM nonce: file index (u32 BE) followed by chunk index (u64 BE).
@@ -115,18 +128,40 @@ impl SessionKeys {
     }
 
     /// Encrypts one chunk. The serialized header is authenticated as AAD.
-    pub fn encrypt_chunk(&self, header: &ChunkHeader, header_bytes: &[u8], plaintext: &[u8]) -> Result<Vec<u8>> {
+    pub fn encrypt_chunk(
+        &self,
+        header: &ChunkHeader,
+        header_bytes: &[u8],
+        plaintext: &[u8],
+    ) -> Result<Vec<u8>> {
         let nonce = chunk_nonce(header.file_index, header.index);
         self.cipher
-            .encrypt(Nonce::from_slice(&nonce), Payload { msg: plaintext, aad: header_bytes })
+            .encrypt(
+                Nonce::from_slice(&nonce),
+                Payload {
+                    msg: plaintext,
+                    aad: header_bytes,
+                },
+            )
             .map_err(|_| ProtocolError::Crypto("encryption failed".into()))
     }
 
     /// Decrypts one chunk. Fails if the ciphertext or header was tampered with.
-    pub fn decrypt_chunk(&self, header: &ChunkHeader, header_bytes: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>> {
+    pub fn decrypt_chunk(
+        &self,
+        header: &ChunkHeader,
+        header_bytes: &[u8],
+        ciphertext: &[u8],
+    ) -> Result<Vec<u8>> {
         let nonce = chunk_nonce(header.file_index, header.index);
         self.cipher
-            .decrypt(Nonce::from_slice(&nonce), Payload { msg: ciphertext, aad: header_bytes })
+            .decrypt(
+                Nonce::from_slice(&nonce),
+                Payload {
+                    msg: ciphertext,
+                    aad: header_bytes,
+                },
+            )
             .map_err(|_| ProtocolError::Crypto("chunk failed authentication".into()))
     }
 }
@@ -136,7 +171,12 @@ mod tests {
     use super::*;
 
     fn header() -> ChunkHeader {
-        ChunkHeader { transfer_id: "0123456789abcdef".into(), file_id: "f0".into(), file_index: 0, index: 5 }
+        ChunkHeader {
+            transfer_id: "0123456789abcdef".into(),
+            file_id: "f0".into(),
+            file_index: 0,
+            index: 5,
+        }
     }
 
     #[test]
@@ -172,18 +212,31 @@ mod tests {
         let header = header();
         let header_bytes = serde_json::to_vec(&header).unwrap();
         let plaintext = b"hello chunk".to_vec();
-        let ciphertext = sender.encrypt_chunk(&header, &header_bytes, &plaintext).unwrap();
-        assert_eq!(receiver.decrypt_chunk(&header, &header_bytes, &ciphertext).unwrap(), plaintext);
+        let ciphertext = sender
+            .encrypt_chunk(&header, &header_bytes, &plaintext)
+            .unwrap();
+        assert_eq!(
+            receiver
+                .decrypt_chunk(&header, &header_bytes, &ciphertext)
+                .unwrap(),
+            plaintext
+        );
 
         let mut flipped = ciphertext.clone();
         flipped[0] ^= 1;
-        assert!(receiver.decrypt_chunk(&header, &header_bytes, &flipped).is_err());
+        assert!(receiver
+            .decrypt_chunk(&header, &header_bytes, &flipped)
+            .is_err());
 
         let mut other_header = header.clone();
         other_header.index = 6;
         let other_bytes = serde_json::to_vec(&other_header).unwrap();
-        assert!(receiver.decrypt_chunk(&other_header, &other_bytes, &ciphertext).is_err());
-        assert!(receiver.decrypt_chunk(&header, &other_bytes, &ciphertext).is_err());
+        assert!(receiver
+            .decrypt_chunk(&other_header, &other_bytes, &ciphertext)
+            .is_err());
+        assert!(receiver
+            .decrypt_chunk(&header, &other_bytes, &ciphertext)
+            .is_err());
     }
 
     #[test]

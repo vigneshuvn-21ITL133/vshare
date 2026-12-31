@@ -23,9 +23,18 @@ fn encode_component(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for byte in text.bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' => {
-                out.push(byte as char)
-            }
+            b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'-'
+            | b'_'
+            | b'.'
+            | b'!'
+            | b'~'
+            | b'*'
+            | b'\''
+            | b'('
+            | b')' => out.push(byte as char),
             _ => out.push_str(&format!("%{byte:02X}")),
         }
     }
@@ -62,11 +71,17 @@ pub fn encode_pair_uri(invite: &PairInvite) -> String {
 }
 
 fn valid_host(host: &str) -> bool {
-    (1..=253).contains(&host.len()) && host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+    (1..=253).contains(&host.len())
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
 }
 
 fn valid_token(token: &str) -> bool {
-    token.len() == 32 && token.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    token.len() == 32
+        && token
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// Returns `None` for anything that is not a valid V_share pairing URI.
@@ -89,13 +104,28 @@ pub fn decode_pair_uri(uri: &str) -> Option<PairInvite> {
     let host = fields.get("h").cloned().unwrap_or_default();
     let port: u32 = fields.get("p")?.parse().ok()?;
     let token = fields.get("t").cloned().unwrap_or_default();
-    let name: String = fields.get("n").cloned().unwrap_or_default().chars().take(64).collect();
-    let name = if name.is_empty() { "Device".to_owned() } else { name };
+    let name: String = fields
+        .get("n")
+        .cloned()
+        .unwrap_or_default()
+        .chars()
+        .take(64)
+        .collect();
+    let name = if name.is_empty() {
+        "Device".to_owned()
+    } else {
+        name
+    };
 
     if !valid_host(&host) || !(1..=65535).contains(&port) || !valid_token(&token) {
         return None;
     }
-    Some(PairInvite { host, port: port as u16, token, name })
+    Some(PairInvite {
+        host,
+        port: port as u16,
+        token,
+        name,
+    })
 }
 
 #[cfg(test)]
@@ -103,7 +133,12 @@ mod tests {
     use super::*;
 
     fn invite() -> PairInvite {
-        PairInvite { host: "192.168.1.23".into(), port: 47800, token: "0123456789abcdef0123456789abcdef".into(), name: "Vicky's PC & more".into() }
+        PairInvite {
+            host: "192.168.1.23".into(),
+            port: 47800,
+            token: "0123456789abcdef0123456789abcdef".into(),
+            name: "Vicky's PC & more".into(),
+        }
     }
 
     #[test]
@@ -119,7 +154,10 @@ mod tests {
         // encodeURIComponent("Vicky's PC & more") === "Vicky's%20PC%20%26%20more"
         let uri = encode_pair_uri(&invite());
         assert!(uri.ends_with("&n=Vicky's%20PC%20%26%20more"), "{uri}");
-        let uri = encode_pair_uri(&PairInvite { name: "Café ☕".into(), ..invite() });
+        let uri = encode_pair_uri(&PairInvite {
+            name: "Café ☕".into(),
+            ..invite()
+        });
         assert!(uri.ends_with("&n=Caf%C3%A9%20%E2%98%95"), "{uri}");
     }
 

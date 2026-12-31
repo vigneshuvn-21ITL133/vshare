@@ -35,16 +35,40 @@ impl<P: Platform> Platform for AppPlatform<P> {
     }
 
     fn notify(&self, event: HubEvent) {
-        let count = |n: usize| if n == 1 { "1 file".to_owned() } else { format!("{n} files") };
-        let (title, body) = match event {
-            HubEvent::Offer { peer, file_count } => {
-                ("Incoming files".to_owned(), format!("{peer} wants to send {}. Open V_share to approve.", count(file_count)))
+        let count = |n: usize| {
+            if n == 1 {
+                "1 file".to_owned()
+            } else {
+                format!("{n} files")
             }
-            HubEvent::Done { send, peer, file_count } => (
+        };
+        let (title, body) = match event {
+            HubEvent::Offer { peer, file_count } => (
+                "Incoming files".to_owned(),
+                format!(
+                    "{peer} wants to send {}. Open V_share to approve.",
+                    count(file_count)
+                ),
+            ),
+            HubEvent::Done {
+                send,
+                peer,
+                file_count,
+            } => (
                 if send { "Files sent" } else { "Files received" }.to_owned(),
-                format!("{} {} {peer}", count(file_count), if send { "to" } else { "from" }),
+                format!(
+                    "{} {} {peer}",
+                    count(file_count),
+                    if send { "to" } else { "from" }
+                ),
             ),
         };
-        let _ = self.app.notification().builder().title(title).body(body).show();
+        let _ = self
+            .app
+            .notification()
+            .builder()
+            .title(title)
+            .body(body)
+            .show();
     }
 }

@@ -35,13 +35,19 @@ pub(crate) fn outbox() -> (Outbox, mpsc::Receiver<Outgoing>) {
 }
 
 fn closed() -> ProtocolError {
-    ProtocolError::Io(io::Error::new(io::ErrorKind::BrokenPipe, "connection closed"))
+    ProtocolError::Io(io::Error::new(
+        io::ErrorKind::BrokenPipe,
+        "connection closed",
+    ))
 }
 
 impl Outbox {
     pub async fn control(&self, message: &ControlMessage) -> Result<()> {
         let frame = encode_json_frame(message)?;
-        self.tx.send(Outgoing::Frame(frame)).await.map_err(|_| closed())
+        self.tx
+            .send(Outgoing::Frame(frame))
+            .await
+            .map_err(|_| closed())
     }
 
     /// Queues a small control frame without waiting. Dropped if the queue is full or closed,
@@ -54,7 +60,10 @@ impl Outbox {
 
     pub async fn chunk(&self, header_bytes: &[u8], ciphertext: &[u8]) -> Result<()> {
         let frame = encode_chunk_frame(header_bytes, ciphertext)?;
-        self.tx.send(Outgoing::Frame(frame)).await.map_err(|_| closed())
+        self.tx
+            .send(Outgoing::Frame(frame))
+            .await
+            .map_err(|_| closed())
     }
 
     /// Asks the writer to flush what is queued and close the connection.
@@ -63,7 +72,10 @@ impl Outbox {
     }
 }
 
-pub(crate) async fn writer_task<W: AsyncWrite + Unpin>(mut writer: W, mut rx: mpsc::Receiver<Outgoing>) {
+pub(crate) async fn writer_task<W: AsyncWrite + Unpin>(
+    mut writer: W,
+    mut rx: mpsc::Receiver<Outgoing>,
+) {
     while let Some(item) = rx.recv().await {
         match item {
             Outgoing::Frame(frame) => {
@@ -95,12 +107,21 @@ pub struct StateDetail {
 
 impl StateDetail {
     pub fn code(code: &str) -> Self {
-        Self { verification_code: Some(code.to_owned()), ..Self::default() }
+        Self {
+            verification_code: Some(code.to_owned()),
+            ..Self::default()
+        }
     }
     pub fn reason(reason: &str) -> Self {
-        Self { reason: Some(reason.to_owned()), ..Self::default() }
+        Self {
+            reason: Some(reason.to_owned()),
+            ..Self::default()
+        }
     }
     pub fn error(error: &str) -> Self {
-        Self { error: Some(error.to_owned()), ..Self::default() }
+        Self {
+            error: Some(error.to_owned()),
+            ..Self::default()
+        }
     }
 }

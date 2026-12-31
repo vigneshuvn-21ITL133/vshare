@@ -66,7 +66,9 @@ pub fn split_chunk_body(body: &[u8]) -> Result<(&[u8], &[u8])> {
         return Err(ProtocolError::ChunkBodyTooShort);
     }
     let header_length = u32::from_be_bytes([body[0], body[1], body[2], body[3]]) as usize;
-    let end = 4usize.checked_add(header_length).ok_or(ProtocolError::ChunkHeaderOverrun)?;
+    let end = 4usize
+        .checked_add(header_length)
+        .ok_or(ProtocolError::ChunkHeaderOverrun)?;
     if end > body.len() {
         return Err(ProtocolError::ChunkHeaderOverrun);
     }
@@ -81,7 +83,11 @@ pub async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Option<F
     while filled < 4 {
         let n = reader.read(&mut length_bytes[filled..]).await?;
         if n == 0 {
-            return if filled == 0 { Ok(None) } else { Err(ProtocolError::TruncatedFrame) };
+            return if filled == 0 {
+                Ok(None)
+            } else {
+                Err(ProtocolError::TruncatedFrame)
+            };
         }
         filled += n;
     }
@@ -95,13 +101,21 @@ pub async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Option<F
     read_exact_or_truncated(reader, &mut kind).await?;
     let mut body = vec![0u8; length as usize - 1];
     read_exact_or_truncated(reader, &mut body).await?;
-    Ok(Some(Frame { kind: kind[0], body }))
+    Ok(Some(Frame {
+        kind: kind[0],
+        body,
+    }))
 }
 
-async fn read_exact_or_truncated<R: AsyncRead + Unpin>(reader: &mut R, buf: &mut [u8]) -> Result<()> {
+async fn read_exact_or_truncated<R: AsyncRead + Unpin>(
+    reader: &mut R,
+    buf: &mut [u8],
+) -> Result<()> {
     match reader.read_exact(buf).await {
         Ok(_) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Err(ProtocolError::TruncatedFrame),
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+            Err(ProtocolError::TruncatedFrame)
+        }
         Err(e) => Err(e.into()),
     }
 }

@@ -36,9 +36,16 @@ fn build_hub(app: &AppHandle) -> Result<Hub, Box<dyn std::error::Error>> {
         .download_dir()
         .unwrap_or_else(|_| data_dir.join("downloads"))
         .join("V_share");
-    let device_name = hostname::get().ok().and_then(|name| name.into_string().ok()).unwrap_or_default();
+    let device_name = hostname::get()
+        .ok()
+        .and_then(|name| name.into_string().ok())
+        .unwrap_or_default();
     let defaults = Settings::defaults(
-        if device_name.is_empty() { "My device" } else { &device_name },
+        if device_name.is_empty() {
+            "My device"
+        } else {
+            &device_name
+        },
         &downloads.to_string_lossy(),
     );
     let store = Store::open(data_dir.join("vshare-store.json"), defaults);
@@ -49,9 +56,15 @@ fn build_hub(app: &AppHandle) -> Result<Hub, Box<dyn std::error::Error>> {
         #[cfg(desktop)]
         tray::refresh(&handle, snapshot.listen.listening);
     });
-    let platform = Arc::new(notify::AppPlatform::new(app.clone(), DesktopPlatform { platform: device_platform() }));
+    let platform = Arc::new(notify::AppPlatform::new(
+        app.clone(),
+        DesktopPlatform {
+            platform: device_platform(),
+        },
+    ));
     #[cfg(windows)]
-    let bluetooth: Option<Arc<dyn vshare_core::BluetoothProvider>> = Some(Arc::new(vshare_bluetooth::WindowsBluetooth::new()));
+    let bluetooth: Option<Arc<dyn vshare_core::BluetoothProvider>> =
+        Some(Arc::new(vshare_bluetooth::WindowsBluetooth::new()));
     #[cfg(not(windows))]
     let bluetooth: Option<Arc<dyn vshare_core::BluetoothProvider>> = None;
     Ok(Hub::new(store, platform, bluetooth, on_change))
@@ -75,7 +88,10 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let hub = build_hub(app.handle())?;
-            app.manage(AppState { hub: hub.clone(), quitting: AtomicBool::new(false) });
+            app.manage(AppState {
+                hub: hub.clone(),
+                quitting: AtomicBool::new(false),
+            });
             #[cfg(desktop)]
             {
                 tray::create(app.handle())?;
