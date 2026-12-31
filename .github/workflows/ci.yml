@@ -52,8 +52,25 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+      - name: Install Tauri Linux system dependencies
+        # The workspace includes the Tauri 2 desktop crate (rust/app/src-tauri). Its GTK/WebKit
+        # bindings find GLib, GIO and GObject through pkg-config, which fails on a bare runner.
+        # tray-icon needs AppIndicator; rsvg is used for tray and window icons.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            pkg-config \
+            libgtk-3-dev \
+            libwebkit2gtk-4.1-dev \
+            libsoup-3.0-dev \
+            libjavascriptcoregtk-4.1-dev \
+            librsvg2-dev \
+            libayatana-appindicator3-dev
       - name: Set up stable Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
@@ -65,8 +82,10 @@ jobs:
         working-directory: rust
         run: cargo fmt --all -- --check
       - name: Run Rust Clippy
+        # No --all-features: the vshare-bluetooth "winrt" feature needs the Windows SDK crates and
+        # cannot be built on Linux. The Windows Bluetooth layer is only built on Windows.
         working-directory: rust
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
   ai-maintenance:
     name: ChatGPT maintenance review and issue creation
