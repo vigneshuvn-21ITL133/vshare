@@ -35,15 +35,37 @@ mod tests {
     #[test]
     fn splits_folder_paths_from_either_separator() {
         assert_eq!(safe_relative_segments("a.txt").unwrap(), vec!["a.txt"]);
-        assert_eq!(safe_relative_segments("Trip/day1/a.txt").unwrap(), vec!["Trip", "day1", "a.txt"]);
-        assert_eq!(safe_relative_segments("Trip\\day1\\a.txt").unwrap(), vec!["Trip", "day1", "a.txt"]);
+        assert_eq!(
+            safe_relative_segments("Trip/day1/a.txt").unwrap(),
+            vec!["Trip", "day1", "a.txt"]
+        );
+        assert_eq!(
+            safe_relative_segments("Trip\\day1\\a.txt").unwrap(),
+            vec!["Trip", "day1", "a.txt"]
+        );
         assert_eq!(safe_relative_segments("a//b").unwrap(), vec!["a", "b"]);
     }
 
     #[test]
     fn rejects_traversal_absolute_paths_and_drive_letters() {
-        for bad in ["", "/etc/passwd", "\\\\server\\share", "C:\\x", "c:x", "../x", "a/../b", "a/./b", "a\u{0}b", "a\tb", "/", "//"] {
-            assert!(safe_relative_segments(bad).is_none(), "{bad:?} should be rejected");
+        for bad in [
+            "",
+            "/etc/passwd",
+            "\\\\server\\share",
+            "C:\\x",
+            "c:x",
+            "../x",
+            "a/../b",
+            "a/./b",
+            "a\u{0}b",
+            "a\tb",
+            "/",
+            "//",
+        ] {
+            assert!(
+                safe_relative_segments(bad).is_none(),
+                "{bad:?} should be rejected"
+            );
         }
         assert!(safe_relative_segments(&"a".repeat(513)).is_none());
         assert!(safe_relative_segments(&"a".repeat(512)).is_some());

@@ -15,8 +15,15 @@ use crate::model::{BluetoothDeviceInfo, PickedFile};
 /// Things the user should hear about even when the window is hidden.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HubEvent {
-    Offer { peer: String, file_count: usize },
-    Done { send: bool, peer: String, file_count: usize },
+    Offer {
+        peer: String,
+        file_count: usize,
+    },
+    Done {
+        send: bool,
+        peer: String,
+        file_count: usize,
+    },
 }
 
 pub struct OpenedSink {
@@ -64,7 +71,11 @@ pub type BtFailureHandler = Arc<dyn Fn(String) + Send + Sync>;
 pub trait BluetoothProvider: Send + Sync {
     async fn paired(&self) -> Result<Vec<BluetoothDeviceInfo>, String>;
     /// Starts accepting connections. `on_failure` reports a later breakdown of the listener.
-    async fn listen(&self, on_connection: BtConnectionHandler, on_failure: BtFailureHandler) -> Result<(), String>;
+    async fn listen(
+        &self,
+        on_connection: BtConnectionHandler,
+        on_failure: BtFailureHandler,
+    ) -> Result<(), String>;
     async fn stop_listen(&self) -> Result<(), String>;
     async fn connect(&self, address: &str) -> Result<BtStream, String>;
 }

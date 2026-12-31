@@ -17,7 +17,8 @@ use windows::Devices::Bluetooth::{BluetoothCacheMode, BluetoothDevice, Bluetooth
 use windows::Devices::Enumeration::DeviceInformation;
 use windows::Foundation::{IClosable, TypedEventHandler};
 use windows::Networking::Sockets::{
-    SocketProtectionLevel, StreamSocket, StreamSocketListener, StreamSocketListenerConnectionReceivedEventArgs,
+    SocketProtectionLevel, StreamSocket, StreamSocketListener,
+    StreamSocketListenerConnectionReceivedEventArgs,
 };
 use windows::Storage::Streams::{DataReader, DataWriter, InputStreamOptions};
 
@@ -28,7 +29,11 @@ const SPP_UUID: GUID = GUID::from_u128(0x00001101_0000_1000_8000_00805F9B34FB);
 
 fn text(error: windows::core::Error) -> String {
     let message = error.message();
-    if message.is_empty() { format!("Windows error {:#x}", error.code().0) } else { message }
+    if message.is_empty() {
+        format!("Windows error {:#x}", error.code().0)
+    } else {
+        message
+    }
 }
 
 fn io_error(error: windows::core::Error) -> io::Error {
@@ -37,7 +42,9 @@ fn io_error(error: windows::core::Error) -> io::Error {
 
 /// Closes a WinRT object the way C# `Dispose` does.
 fn close<T: Interface>(object: &T) {
-    let _ = object.cast::<IClosable>().and_then(|closable| closable.Close());
+    let _ = object
+        .cast::<IClosable>()
+        .and_then(|closable| closable.Close());
 }
 
 fn service_id() -> windows::core::Result<RfcommServiceId> {
@@ -64,15 +71,25 @@ impl WindowsBluetooth {
 }
 
 /// Wraps an open socket as an async stream. `busy` is cleared when the connection ends.
-fn stream_for(socket: StreamSocket, handle: Handle, busy: Arc<AtomicBool>) -> Result<BtStream, String> {
+fn stream_for(
+    socket: StreamSocket,
+    handle: Handle,
+    busy: Arc<AtomicBool>,
+) -> Result<BtStream, String> {
     let input = socket.InputStream().map_err(text)?;
     let output = socket.OutputStream().map_err(text)?;
     let reader = DataReader::CreateDataReader(&input).map_err(text)?;
-    reader.SetInputStreamOptions(InputStreamOptions::Partial).map_err(text)?;
+    reader
+        .SetInputStreamOptions(InputStreamOptions::Partial)
+        .map_err(text)?;
     let writer = DataWriter::CreateDataWriter(&output).map_err(text)?;
 
     let read = move |buffer: &mut [u8]| -> io::Result<usize> {
-        let loaded = reader.LoadAsync(buffer.len() as u32).map_err(io_error)?.join().map_err(io_error)? as usize;
+        let loaded = reader
+            .LoadAsync(buffer.len() as u32)
+            .map_err(io_error)?
+            .join()
+            .map_err(io_error)? as usize;
         if loaded == 0 {
             return Ok(0);
         }
@@ -81,13 +98,23 @@ fn stream_for(socket: StreamSocket, handle: Handle, busy: Arc<AtomicBool>) -> Re
     };
     let write = move |data: &[u8]| -> io::Result<()> {
         writer.WriteBytes(data).map_err(io_error)?;
-        writer.StoreAsync().map_err(io_error)?.join().map_err(io_error)?;
-        writer.FlushAsync().map_err(io_error)?.join().map_err(io_error)?;
+        writer
+            .StoreAsync()
+            .map_err(io_error)?
+            .join()
+            .map_err(io_error)?;
+        writer
+            .FlushAsync()
+            .map_err(io_error)?
+            .join()
+            .map_err(io_error)?;
         Ok(())
     };
     let close_socket = move || close(&socket);
     busy.store(true, Ordering::SeqCst);
-    Ok(bridge(handle, read, write, close_socket, move || busy.store(false, Ordering::SeqCst)))
+    Ok(bridge(handle, read, write, close_socket, move || {
+        busy.store(false, Ordering::SeqCst)
+    }))
 }
 
 fn paired_blocking() -> windows::core::Result<Vec<BluetoothDeviceInfo>> {
@@ -96,7 +123,8 @@ fn paired_blocking() -> windows::core::Result<Vec<BluetoothDeviceInfo>> {
     let mut found = Vec::new();
     for info in infos {
         let Ok(id) = info.Id() else { continue };
-        let Ok(device) = BluetoothDevice::FromIdAsync(&id).and_then(|operation| operation.join()) else {
+        let Ok(device) = BluetoothDevice::FromIdAsync(&id).and_then(|operation| operation.join())
+        else {
             continue; // a device that cannot be opened is left out
         };
         // Only phones are useful targets. Earbuds, keyboards and car kits are left out.
@@ -108,7 +136,10 @@ fn paired_blocking() -> windows::core::Result<Vec<BluetoothDeviceInfo>> {
         if is_phone {
             if let Ok(address) = device.BluetoothAddress() {
                 found.push(BluetoothDeviceInfo {
-                    name: device.Name().map(|name| name.to_string()).unwrap_or_default(),
+                    name: device
+                        .Name()
+                        .map(|name| name.to_string())
+                        .unwrap_or_default(),
                     address: format_address(address),
                 });
             }
@@ -122,7 +153,10 @@ fn connect_blocking(address: &str) -> Result<StreamSocket, String> {
         .and_then(|operation| operation.join())
         .map_err(text)?;
     let services = device
-        .GetRfcommServicesForIdWithCacheModeAsync(&service_id().map_err(text)?, BluetoothCacheMode::Uncached)
+        .GetRfcommServicesForIdWithCacheModeAsync(
+            &service_id().map_err(text)?,
+            BluetoothCacheMode::Uncached,
+        )
         .and_then(|operation| operation.join())
         .map_err(text)?;
     let list = services.Services().map_err(text)?;
@@ -152,16 +186,25 @@ fn peer_of(socket: &StreamSocket) -> BluetoothDeviceInfo {
         })
     };
     // The name is optional. The transfer still works without it.
-    lookup().unwrap_or(BluetoothDeviceInfo { name: String::new(), address: String::new() })
+    lookup().unwrap_or(BluetoothDeviceInfo {
+        name: String::new(),
+        address: String::new(),
+    })
 }
 
 #[async_trait]
 impl BluetoothProvider for WindowsBluetooth {
     async fn paired(&self) -> Result<Vec<BluetoothDeviceInfo>, String> {
-        tokio::task::spawn_blocking(|| paired_blocking().map_err(text)).await.map_err(|e| e.to_string())?
+        tokio::task::spawn_blocking(|| paired_blocking().map_err(text))
+            .await
+            .map_err(|e| e.to_string())?
     }
 
-    async fn listen(&self, on_connection: BtConnectionHandler, on_failure: BtFailureHandler) -> Result<(), String> {
+    async fn listen(
+        &self,
+        on_connection: BtConnectionHandler,
+        on_failure: BtFailureHandler,
+    ) -> Result<(), String> {
         if self.listening.lock().expect("listening lock").is_some() {
             return Ok(());
         }
@@ -178,7 +221,9 @@ impl BluetoothProvider for WindowsBluetooth {
                     StreamSocketListener,
                     StreamSocketListenerConnectionReceivedEventArgs,
                 >::new(move |_, args| {
-                    let Some(args) = args.as_ref() else { return Ok(()) };
+                    let Some(args) = args.as_ref() else {
+                        return Ok(());
+                    };
                     let socket = args.Socket()?;
                     if busy.swap(true, Ordering::SeqCst) {
                         close(&socket); // a connection is already open
@@ -197,13 +242,23 @@ impl BluetoothProvider for WindowsBluetooth {
                 .map_err(text)?;
             listener
                 .BindServiceNameWithProtectionLevelAsync(
-                    &provider.ServiceId().map_err(text)?.AsString().map_err(text)?,
+                    &provider
+                        .ServiceId()
+                        .map_err(text)?
+                        .AsString()
+                        .map_err(text)?,
                     SocketProtectionLevel::BluetoothEncryptionAllowNullAuthentication,
                 )
                 .and_then(|operation| operation.join())
                 .map_err(text)?;
-            provider.StartAdvertisingWithRadioDiscoverability(&listener, true).map_err(text)?;
-            Ok(Listening { provider, listener, token })
+            provider
+                .StartAdvertisingWithRadioDiscoverability(&listener, true)
+                .map_err(text)?;
+            Ok(Listening {
+                provider,
+                listener,
+                token,
+            })
         })
         .await
         .map_err(|e| e.to_string())??;
@@ -212,7 +267,9 @@ impl BluetoothProvider for WindowsBluetooth {
     }
 
     async fn stop_listen(&self) -> Result<(), String> {
-        let Some(active) = self.listening.lock().expect("listening lock").take() else { return Ok(()) };
+        let Some(active) = self.listening.lock().expect("listening lock").take() else {
+            return Ok(());
+        };
         let _ = active.provider.StopAdvertising();
         let _ = active.listener.RemoveConnectionReceived(active.token);
         close(&active.listener);

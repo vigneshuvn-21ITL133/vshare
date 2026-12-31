@@ -45,13 +45,20 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
                 });
             }
             "quit" => {
-                app.state::<AppState>().quitting.store(true, Ordering::SeqCst);
+                app.state::<AppState>()
+                    .quitting
+                    .store(true, Ordering::SeqCst);
                 app.exit(0);
             }
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
                 show_main_window(tray.app_handle());
             }
         });
@@ -66,14 +73,22 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
 pub fn refresh(app: &AppHandle, listening: bool) {
     if let Some(item) = app.try_state::<ToggleItem>() {
         if let Ok(item) = item.0.lock() {
-            let _ = item.set_text(if listening { "Stop receiving" } else { "Start receiving" });
+            let _ = item.set_text(if listening {
+                "Stop receiving"
+            } else {
+                "Start receiving"
+            });
         }
     }
 }
 
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
     if let WindowEvent::CloseRequested { api, .. } = event {
-        let quitting = window.app_handle().state::<AppState>().quitting.load(Ordering::SeqCst);
+        let quitting = window
+            .app_handle()
+            .state::<AppState>()
+            .quitting
+            .load(Ordering::SeqCst);
         if !quitting && window.label() == "main" {
             api.prevent_close();
             let _ = window.hide();

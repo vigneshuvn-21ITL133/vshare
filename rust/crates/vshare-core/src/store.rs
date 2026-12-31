@@ -27,7 +27,10 @@ pub fn new_id() -> String {
 }
 
 pub fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 impl Settings {
@@ -36,7 +39,11 @@ impl Settings {
         let name: String = device_name.chars().take(64).collect();
         Settings {
             device_id: random_hex(16),
-            device_name: if name.is_empty() { "My device".into() } else { name },
+            device_name: if name.is_empty() {
+                "My device".into()
+            } else {
+                name
+            },
             port: DEFAULT_PORT,
             download_dir: download_dir.to_owned(),
             theme: ThemeMode::System,
@@ -59,7 +66,11 @@ impl Store {
             let _ = fs::create_dir_all(dir);
         }
         let data = load(&file, defaults);
-        Arc::new(Self { file, data: Mutex::new(data), save_pending: AtomicBool::new(false) })
+        Arc::new(Self {
+            file,
+            data: Mutex::new(data),
+            save_pending: AtomicBool::new(false),
+        })
     }
 
     pub fn settings(&self) -> Settings {
@@ -157,8 +168,13 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 }
 
 fn load(file: &Path, defaults: Settings) -> StoreFile {
-    let fresh = |settings: Settings| StoreFile { settings, history: Vec::new() };
-    let Ok(text) = fs::read_to_string(file) else { return fresh(defaults) };
+    let fresh = |settings: Settings| StoreFile {
+        settings,
+        history: Vec::new(),
+    };
+    let Ok(text) = fs::read_to_string(file) else {
+        return fresh(defaults);
+    };
 
     // Old files may lack newer settings, so merge field by field over the defaults.
     let parsed: Result<serde_json::Value, _> = serde_json::from_str(&text);
@@ -167,7 +183,10 @@ fn load(file: &Path, defaults: Settings) -> StoreFile {
         return fresh(defaults);
     };
     let mut merged = serde_json::to_value(&defaults).expect("settings serialize");
-    if let (Some(base), Some(saved)) = (merged.as_object_mut(), value.get("settings").and_then(|s| s.as_object())) {
+    if let (Some(base), Some(saved)) = (
+        merged.as_object_mut(),
+        value.get("settings").and_then(|s| s.as_object()),
+    ) {
         for (key, field) in saved {
             base.insert(key.clone(), field.clone());
         }
@@ -176,7 +195,11 @@ fn load(file: &Path, defaults: Settings) -> StoreFile {
     let history = value
         .get("history")
         .and_then(|h| h.as_array())
-        .map(|rows| rows.iter().filter_map(|row| serde_json::from_value(row.clone()).ok()).collect())
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| serde_json::from_value(row.clone()).ok())
+                .collect()
+        })
         .unwrap_or_default();
     StoreFile { settings, history }
 }
@@ -206,7 +229,11 @@ mod tests {
         let store = Store::open(&path, Settings::defaults("PC", "/d"));
         let id = store.settings().device_id;
         assert_eq!(id.len(), 32);
-        store.update_settings(SettingsPatch { device_name: Some("Desk".into()), port: Some(5000), ..Default::default() });
+        store.update_settings(SettingsPatch {
+            device_name: Some("Desk".into()),
+            port: Some(5000),
+            ..Default::default()
+        });
         let again = Store::open(&path, Settings::defaults("Other", "/x"));
         assert_eq!(again.settings().device_id, id);
         assert_eq!(again.settings().device_name, "Desk");
@@ -235,7 +262,10 @@ mod tests {
         fs::write(&path, "{ not json").unwrap();
         let store = Store::open(&path, Settings::defaults("PC", "/d"));
         assert_eq!(store.settings().device_name, "PC");
-        let corrupt = fs::read_dir(dir.path()).unwrap().filter_map(Result::ok).any(|e| e.file_name().to_string_lossy().contains("corrupt"));
+        let corrupt = fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|e| e.file_name().to_string_lossy().contains("corrupt"));
         assert!(corrupt);
     }
 

@@ -40,7 +40,10 @@ pub async fn hash_source(source: &dyn FileSource, chunk_size: usize) -> io::Resu
         let length = chunk_size.min((source.size() - offset) as usize);
         let bytes = source.read(offset, length).await?;
         if bytes.len() != length {
-            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, format!("short read while hashing {}", source.name())));
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                format!("short read while hashing {}", source.name()),
+            ));
         }
         hasher.update(&bytes);
         offset += length as u64;
@@ -63,7 +66,11 @@ pub mod memory {
 
     impl MemorySource {
         pub fn new(name: &str, bytes: Vec<u8>) -> Arc<Self> {
-            Arc::new(Self { name: name.into(), mime: "application/octet-stream".into(), bytes })
+            Arc::new(Self {
+                name: name.into(),
+                mime: "application/octet-stream".into(),
+                bytes,
+            })
         }
     }
 
@@ -94,7 +101,11 @@ pub mod memory {
 
     impl MemoryStore {
         pub fn sink(&self, name: &str) -> Box<dyn FileSink> {
-            Box::new(MemorySink { name: name.into(), data: Vec::new(), store: self.clone() })
+            Box::new(MemorySink {
+                name: name.into(),
+                data: Vec::new(),
+                store: self.clone(),
+            })
         }
         pub fn file(&self, name: &str) -> Option<Vec<u8>> {
             self.files.lock().unwrap().get(name).cloned()
@@ -114,7 +125,11 @@ pub mod memory {
             Ok(())
         }
         async fn finish(self: Box<Self>) -> io::Result<String> {
-            self.store.files.lock().unwrap().insert(self.name.clone(), self.data);
+            self.store
+                .files
+                .lock()
+                .unwrap()
+                .insert(self.name.clone(), self.data);
             Ok(format!("mem://{}", self.name))
         }
         async fn abort(self: Box<Self>) {
@@ -142,7 +157,11 @@ mod tests {
         let source = MemorySource::new("x", bytes.clone());
         let expected = hex::encode(Sha256::digest(&bytes));
         for size in [1usize, 7, 4096, 10_000, 65_536] {
-            assert_eq!(hash_source(source.as_ref(), size).await.unwrap(), expected, "read size {size}");
+            assert_eq!(
+                hash_source(source.as_ref(), size).await.unwrap(),
+                expected,
+                "read size {size}"
+            );
         }
     }
 }

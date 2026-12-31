@@ -4,7 +4,9 @@ use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use vshare_core::fsio::expand_paths;
-use vshare_core::{BluetoothPairedResult, Outcome, PickedFile, Settings, SettingsPatch, Snapshot, TransferAction};
+use vshare_core::{
+    BluetoothPairedResult, Outcome, PickedFile, Settings, SettingsPatch, Snapshot, TransferAction,
+};
 
 use crate::AppState;
 
@@ -20,14 +22,21 @@ async fn pick(app: AppHandle, folder: bool) -> CmdResult<Vec<PickedFile>> {
     let chosen = tauri::async_runtime::spawn_blocking(move || {
         let dialog = app.dialog().file();
         if folder {
-            dialog.set_title("Choose a folder to send").blocking_pick_folder().map(|p| vec![p])
+            dialog
+                .set_title("Choose a folder to send")
+                .blocking_pick_folder()
+                .map(|p| vec![p])
         } else {
-            dialog.set_title("Choose files to send").blocking_pick_files()
+            dialog
+                .set_title("Choose files to send")
+                .blocking_pick_files()
         }
     })
     .await
     .map_err(|e| e.to_string())?;
-    let Some(chosen) = chosen else { return Ok(Vec::new()) };
+    let Some(chosen) = chosen else {
+        return Ok(Vec::new());
+    };
     let mut paths = Vec::with_capacity(chosen.len());
     for item in chosen {
         let path = item.into_path().map_err(|e| e.to_string())?;
@@ -70,51 +79,85 @@ pub async fn refresh_pair_code(state: State<'_, AppState>) -> CmdResult<()> {
 }
 
 #[tauri::command]
-pub async fn respond_offer(state: State<'_, AppState>, offer_id: String, accept: bool) -> CmdResult<()> {
+pub async fn respond_offer(
+    state: State<'_, AppState>,
+    offer_id: String,
+    accept: bool,
+) -> CmdResult<()> {
     state.hub.respond_offer(&offer_id, accept);
     Ok(())
 }
 
 #[tauri::command]
-pub async fn send_files(state: State<'_, AppState>, target: String, files: Vec<PickedFile>) -> CmdResult<Outcome> {
+pub async fn send_files(
+    state: State<'_, AppState>,
+    target: String,
+    files: Vec<PickedFile>,
+) -> CmdResult<Outcome> {
     Ok(state.hub.send_files(&target, files).await)
 }
 
 #[tauri::command]
-pub async fn transfer_action(state: State<'_, AppState>, id: String, action: TransferAction) -> CmdResult<()> {
+pub async fn transfer_action(
+    state: State<'_, AppState>,
+    id: String,
+    action: TransferAction,
+) -> CmdResult<()> {
     state.hub.transfer_action(&id, action);
     Ok(())
 }
 
 #[tauri::command]
-pub async fn update_settings(state: State<'_, AppState>, patch: SettingsPatch) -> CmdResult<Settings> {
+pub async fn update_settings(
+    state: State<'_, AppState>,
+    patch: SettingsPatch,
+) -> CmdResult<Settings> {
     let settings = state.hub.store().update_settings(patch);
     state.hub.emit_now();
     Ok(settings)
 }
 
 #[tauri::command]
-pub async fn choose_download_dir(app: AppHandle, state: State<'_, AppState>) -> CmdResult<Option<String>> {
+pub async fn choose_download_dir(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> CmdResult<Option<String>> {
     let chosen = tauri::async_runtime::spawn_blocking(move || {
-        app.dialog().file().set_title("Choose the download folder").blocking_pick_folder()
+        app.dialog()
+            .file()
+            .set_title("Choose the download folder")
+            .blocking_pick_folder()
     })
     .await
     .map_err(|e| e.to_string())?;
-    let Some(chosen) = chosen else { return Ok(None) };
-    let path = chosen.into_path().map_err(|e| e.to_string())?.to_string_lossy().into_owned();
-    state.hub.store().update_settings(SettingsPatch { download_dir: Some(path.clone()), ..Default::default() });
+    let Some(chosen) = chosen else {
+        return Ok(None);
+    };
+    let path = chosen
+        .into_path()
+        .map_err(|e| e.to_string())?
+        .to_string_lossy()
+        .into_owned();
+    state.hub.store().update_settings(SettingsPatch {
+        download_dir: Some(path.clone()),
+        ..Default::default()
+    });
     state.hub.emit_now();
     Ok(Some(path))
 }
 
 #[tauri::command]
 pub async fn open_path(app: AppHandle, path: String) -> CmdResult<()> {
-    app.opener().open_path(path, None::<&str>).map_err(|e| e.to_string())
+    app.opener()
+        .open_path(path, None::<&str>)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub async fn show_in_folder(app: AppHandle, path: String) -> CmdResult<()> {
-    app.opener().reveal_item_in_dir(path).map_err(|e| e.to_string())
+    app.opener()
+        .reveal_item_in_dir(path)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -142,7 +185,10 @@ pub async fn stop_bluetooth(state: State<'_, AppState>) -> CmdResult<()> {
 }
 
 #[tauri::command]
-pub async fn send_bluetooth(state: State<'_, AppState>, address: String, files: Vec<PickedFile>) -> CmdResult<Outcome> {
+pub async fn send_bluetooth(
+    state: State<'_, AppState>,
+    address: String,
+    files: Vec<PickedFile>,
+) -> CmdResult<Outcome> {
     Ok(state.hub.send_bluetooth(&address, files).await)
 }
-

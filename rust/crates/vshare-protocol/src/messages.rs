@@ -261,7 +261,9 @@ impl ControlMessage {
                 check_transfer_id(&complete.transfer_id)?;
                 check_reason(&complete.reason)
             }
-            ControlMessage::Pause(control) | ControlMessage::Resume(control) | ControlMessage::Cancel(control) => {
+            ControlMessage::Pause(control)
+            | ControlMessage::Resume(control)
+            | ControlMessage::Cancel(control) => {
                 check_transfer_id(&control.transfer_id)?;
                 check_reason(&control.reason)
             }
@@ -278,13 +280,15 @@ impl ChunkHeader {
 
 /// Parses an untrusted JSON control message. Anything that does not match the schema is an error.
 pub fn parse_control(bytes: &[u8]) -> Result<ControlMessage> {
-    let message: ControlMessage = serde_json::from_slice(bytes).map_err(|_| ProtocolError::BadMessage)?;
+    let message: ControlMessage =
+        serde_json::from_slice(bytes).map_err(|_| ProtocolError::BadMessage)?;
     message.validate().map_err(|_| ProtocolError::BadMessage)?;
     Ok(message)
 }
 
 pub fn parse_chunk_header(bytes: &[u8]) -> Result<ChunkHeader> {
-    let header: ChunkHeader = serde_json::from_slice(bytes).map_err(|_| ProtocolError::BadMessage)?;
+    let header: ChunkHeader =
+        serde_json::from_slice(bytes).map_err(|_| ProtocolError::BadMessage)?;
     header.validate().map_err(|_| ProtocolError::BadMessage)?;
     Ok(header)
 }
@@ -294,7 +298,11 @@ mod tests {
     use super::*;
 
     fn device() -> DeviceInfo {
-        DeviceInfo { id: "device-id-0001".into(), name: "Laptop".into(), platform: DevicePlatform::Windows }
+        DeviceInfo {
+            id: "device-id-0001".into(),
+            name: "Laptop".into(),
+            platform: DevicePlatform::Windows,
+        }
     }
 
     #[test]
@@ -310,19 +318,29 @@ mod tests {
         assert_eq!(json["type"], "HELLO");
         assert_eq!(json["pubKey"], "a".repeat(64));
         assert_eq!(json["device"]["platform"], "windows");
-        assert!(json.get("pairToken").is_none(), "an absent token is omitted, not null");
+        assert!(
+            json.get("pairToken").is_none(),
+            "an absent token is omitted, not null"
+        );
     }
 
     #[test]
     fn parses_what_the_typescript_side_sends() {
-        let text = r#"{"type":"CHUNK_ACK","transferId":"0123456789abcdef","fileId":"f0","index":3}"#;
+        let text =
+            r#"{"type":"CHUNK_ACK","transferId":"0123456789abcdef","fileId":"f0","index":3}"#;
         match parse_control(text.as_bytes()).unwrap() {
-            ControlMessage::ChunkAck(ack) => assert_eq!((ack.file_id.as_str(), ack.index), ("f0", 3)),
+            ControlMessage::ChunkAck(ack) => {
+                assert_eq!((ack.file_id.as_str(), ack.index), ("f0", 3))
+            }
             other => panic!("wrong message: {other:?}"),
         }
-        assert!(matches!(parse_control(br#"{"type":"PING"}"#).unwrap(), ControlMessage::Ping));
         assert!(matches!(
-            parse_control(br#"{"type":"CANCEL","transferId":"0123456789abcdef","reason":"x"}"#).unwrap(),
+            parse_control(br#"{"type":"PING"}"#).unwrap(),
+            ControlMessage::Ping
+        ));
+        assert!(matches!(
+            parse_control(br#"{"type":"CANCEL","transferId":"0123456789abcdef","reason":"x"}"#)
+                .unwrap(),
             ControlMessage::Cancel(_)
         ));
     }
@@ -339,7 +357,10 @@ mod tests {
             "not json",
         ];
         for text in bad {
-            assert!(parse_control(text.as_bytes()).is_err(), "should reject {text}");
+            assert!(
+                parse_control(text.as_bytes()).is_err(),
+                "should reject {text}"
+            );
         }
     }
 
@@ -355,11 +376,22 @@ mod tests {
             chunk_size: 1024,
             chunk_count: 1,
         };
-        let ok = ControlMessage::Offer(Offer { transfer_id: "0123456789abcdef".into(), files: vec![meta("a.txt")], total_bytes: 1 });
+        let ok = ControlMessage::Offer(Offer {
+            transfer_id: "0123456789abcdef".into(),
+            files: vec![meta("a.txt")],
+            total_bytes: 1,
+        });
         assert!(ok.validate().is_ok());
-        let empty = ControlMessage::Offer(Offer { transfer_id: "0123456789abcdef".into(), files: vec![], total_bytes: 0 });
+        let empty = ControlMessage::Offer(Offer {
+            transfer_id: "0123456789abcdef".into(),
+            files: vec![],
+            total_bytes: 0,
+        });
         assert!(empty.validate().is_err());
-        let uppercase_hash = FileMeta { sha256: "A".repeat(64), ..meta("a.txt") };
+        let uppercase_hash = FileMeta {
+            sha256: "A".repeat(64),
+            ..meta("a.txt")
+        };
         assert!(uppercase_hash.validate().is_err());
     }
 }

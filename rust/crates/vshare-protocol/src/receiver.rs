@@ -114,21 +114,37 @@ pub struct ReceiverHandle {
 impl ReceiverHandle {
     /// Asks the sender to pause, for example from a Pause button on this device.
     pub fn pause(&self) {
-        let Some(id) = self.shared.current_transfer() else { return };
-        if self.shared.finished.load(Ordering::SeqCst) || self.shared.paused.swap(true, Ordering::SeqCst) {
+        let Some(id) = self.shared.current_transfer() else {
+            return;
+        };
+        if self.shared.finished.load(Ordering::SeqCst)
+            || self.shared.paused.swap(true, Ordering::SeqCst)
+        {
             return;
         }
-        self.outbox.control_nowait(&ControlMessage::Pause(Control { transfer_id: id, reason: None }));
-        self.shared.emit(ReceiveState::Paused, StateDetail::default());
+        self.outbox.control_nowait(&ControlMessage::Pause(Control {
+            transfer_id: id,
+            reason: None,
+        }));
+        self.shared
+            .emit(ReceiveState::Paused, StateDetail::default());
     }
 
     pub fn resume(&self) {
-        let Some(id) = self.shared.current_transfer() else { return };
-        if self.shared.finished.load(Ordering::SeqCst) || !self.shared.paused.swap(false, Ordering::SeqCst) {
+        let Some(id) = self.shared.current_transfer() else {
+            return;
+        };
+        if self.shared.finished.load(Ordering::SeqCst)
+            || !self.shared.paused.swap(false, Ordering::SeqCst)
+        {
             return;
         }
-        self.outbox.control_nowait(&ControlMessage::Resume(Control { transfer_id: id, reason: None }));
-        self.shared.emit(ReceiveState::Receiving, StateDetail::default());
+        self.outbox.control_nowait(&ControlMessage::Resume(Control {
+            transfer_id: id,
+            reason: None,
+        }));
+        self.shared
+            .emit(ReceiveState::Receiving, StateDetail::default());
     }
 
     /// Cancels the transfer, discards the partial file and closes the connection.
@@ -198,11 +214,19 @@ impl Receiver {
             transfer_id: Mutex::new(None),
             delegate,
         });
-        Self { device, outbox, out_rx: Some(out_rx), shared }
+        Self {
+            device,
+            outbox,
+            out_rx: Some(out_rx),
+            shared,
+        }
     }
 
     pub fn handle(&self) -> ReceiverHandle {
-        ReceiverHandle { outbox: self.outbox.clone(), shared: self.shared.clone() }
+        ReceiverHandle {
+            outbox: self.outbox.clone(),
+            shared: self.shared.clone(),
+        }
     }
 
     /// Runs until the transfer ends and returns how it went.
@@ -210,10 +234,14 @@ impl Receiver {
     where
         S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
     {
-        self.shared.emit(ReceiveState::Waiting, StateDetail::default());
+        self.shared
+            .emit(ReceiveState::Waiting, StateDetail::default());
 
         let (read_half, write_half) = tokio::io::split(stream);
-        let out_rx = self.out_rx.take().expect("run consumes the receiver, so it runs once");
+        let out_rx = self
+            .out_rx
+            .take()
+            .expect("run consumes the receiver, so it runs once");
         let writer = tokio::spawn(writer_task(write_half, out_rx));
         let (frames_tx, frames_rx) = mpsc::channel(4);
         let reader = tokio::spawn(read_loop(read_half, frames_tx));
@@ -237,10 +265,18 @@ impl Receiver {
             }
         }
         match &result {
-            ReceiveResult::Done { .. } => self.shared.emit(ReceiveState::Done, StateDetail::default()),
-            ReceiveResult::Declined { reason } => self.shared.emit(ReceiveState::Declined, StateDetail::reason(reason)),
-            ReceiveResult::Cancelled => self.shared.emit(ReceiveState::Cancelled, StateDetail::default()),
-            ReceiveResult::Error { error } => self.shared.emit(ReceiveState::Error, StateDetail::error(error)),
+            ReceiveResult::Done { .. } => {
+                self.shared.emit(ReceiveState::Done, StateDetail::default())
+            }
+            ReceiveResult::Declined { reason } => self
+                .shared
+                .emit(ReceiveState::Declined, StateDetail::reason(reason)),
+            ReceiveResult::Cancelled => self
+                .shared
+                .emit(ReceiveState::Cancelled, StateDetail::default()),
+            ReceiveResult::Error { error } => self
+                .shared
+                .emit(ReceiveState::Error, StateDetail::error(error)),
         }
 
         self.outbox.close().await;
@@ -296,7 +332,11 @@ impl Machine {
             let frame = match event {
                 Some(ReadEvent::Frame(frame)) => frame,
                 Some(ReadEvent::Closed(Some(error))) => return ReceiveResult::Error { error },
-                Some(ReadEvent::Closed(None)) | None => return ReceiveResult::Error { error: CLOSED_EARLY.into() },
+                Some(ReadEvent::Closed(None)) | None => {
+                    return ReceiveResult::Error {
+                        error: CLOSED_EARLY.into(),
+                    }
+                }
             };
 
             match self.handle_frame(frame, &mut frames).await {
@@ -318,15 +358,21 @@ impl Machine {
         }
     }
 
-    async fn handle_frame(&mut self, frame: Frame, frames: &mut mpsc::Receiver<ReadEvent>) -> Result<Step, Stop> {
+    async fn handle_frame(
+        &mut self,
+        frame: Frame,
+        frames: &mut mpsc::Receiver<ReadEvent>,
+    ) -> Result<Step, Stop> {
         match frame.kind {
             KIND_JSON => {
                 let message = parse_control(&frame.body).map_err(|e| Stop::Lost(e.to_string()))?;
                 self.handle_message(message, frames).await
             }
             KIND_CHUNK => {
-                let (header_bytes, ciphertext) = split_chunk_body(&frame.body).map_err(|e| Stop::Lost(e.to_string()))?;
-                let header = parse_chunk_header(header_bytes).map_err(|e| Stop::Lost(e.to_string()))?;
+                let (header_bytes, ciphertext) =
+                    split_chunk_body(&frame.body).map_err(|e| Stop::Lost(e.to_string()))?;
+                let header =
+                    parse_chunk_header(header_bytes).map_err(|e| Stop::Lost(e.to_string()))?;
                 self.handle_chunk(header, header_bytes, ciphertext).await?;
                 Ok(Step::Continue)
             }
@@ -334,7 +380,11 @@ impl Machine {
         }
     }
 
-    async fn handle_message(&mut self, message: ControlMessage, frames: &mut mpsc::Receiver<ReadEvent>) -> Result<Step, Stop> {
+    async fn handle_message(
+        &mut self,
+        message: ControlMessage,
+        frames: &mut mpsc::Receiver<ReadEvent>,
+    ) -> Result<Step, Stop> {
         match message {
             ControlMessage::Hello(hello) => self.on_hello(hello).await,
             ControlMessage::Offer(offer) => self.on_offer(offer, frames).await,
@@ -347,15 +397,20 @@ impl Machine {
                 Ok(Step::Continue)
             }
             ControlMessage::Pause(_) => {
-                self.shared.emit(ReceiveState::Paused, StateDetail::default());
+                self.shared
+                    .emit(ReceiveState::Paused, StateDetail::default());
                 Ok(Step::Continue)
             }
             ControlMessage::Resume(_) => {
-                self.shared.emit(ReceiveState::Receiving, StateDetail::default());
+                self.shared
+                    .emit(ReceiveState::Receiving, StateDetail::default());
                 Ok(Step::Continue)
             }
             ControlMessage::Ping => {
-                self.outbox.control(&ControlMessage::Pong).await.map_err(lost)?;
+                self.outbox
+                    .control(&ControlMessage::Pong)
+                    .await
+                    .map_err(lost)?;
                 Ok(Step::Continue)
             }
             // ACCEPT, REJECT, CHUNK_ACK, COMPLETE and PONG are sender-bound.
@@ -365,10 +420,15 @@ impl Machine {
 
     async fn reject(&self, reason: &str) -> Result<Step, Stop> {
         self.outbox
-            .control(&ControlMessage::Reject(Reject { transfer_id: None, reason: reason.to_owned() }))
+            .control(&ControlMessage::Reject(Reject {
+                transfer_id: None,
+                reason: reason.to_owned(),
+            }))
             .await
             .map_err(lost)?;
-        Ok(Step::Finish(ReceiveResult::Declined { reason: reason.to_owned() }))
+        Ok(Step::Finish(ReceiveResult::Declined {
+            reason: reason.to_owned(),
+        }))
     }
 
     async fn on_hello(&mut self, hello: Hello) -> Result<Step, Stop> {
@@ -376,10 +436,14 @@ impl Machine {
             return Ok(Step::Continue);
         }
         if hello.version != PROTOCOL_VERSION {
-            return self.reject(&format!("unsupported protocol version {}", hello.version)).await;
+            return self
+                .reject(&format!("unsupported protocol version {}", hello.version))
+                .await;
         }
         if !self.shared.delegate.authorize(&hello) {
-            return self.reject("not authorized: check the pairing code or trust this device first").await;
+            return self
+                .reject("not authorized: check the pairing code or trust this device first")
+                .await;
         }
 
         let reply = ControlMessage::Hello(Hello {
@@ -391,8 +455,13 @@ impl Machine {
         });
         self.outbox.control(&reply).await.map_err(lost)?;
 
-        let session = derive_session(&self.keypair, &hello.pub_key, &self.local_nonce, &hello.nonce)
-            .map_err(|e| Stop::Failed(e.to_string()))?;
+        let session = derive_session(
+            &self.keypair,
+            &hello.pub_key,
+            &self.local_nonce,
+            &hello.nonce,
+        )
+        .map_err(|e| Stop::Failed(e.to_string()))?;
         let detail = StateDetail {
             verification_code: Some(session.verification_code.clone()),
             sender: Some(hello.device.clone()),
@@ -404,7 +473,11 @@ impl Machine {
         Ok(Step::Continue)
     }
 
-    async fn on_offer(&mut self, offer: Offer, frames: &mut mpsc::Receiver<ReadEvent>) -> Result<Step, Stop> {
+    async fn on_offer(
+        &mut self,
+        offer: Offer,
+        frames: &mut mpsc::Receiver<ReadEvent>,
+    ) -> Result<Step, Stop> {
         let (Some(session), Some(peer)) = (&self.session, &self.peer) else {
             return Err(Stop::Failed("offer before handshake".into()));
         };
@@ -413,10 +486,17 @@ impl Machine {
         }
         validate_offer(&offer)?;
 
-        let context = OfferContext { sender: peer.clone(), verification_code: session.verification_code.clone() };
+        let context = OfferContext {
+            sender: peer.clone(),
+            verification_code: session.verification_code.clone(),
+        };
         self.shared.emit(
             ReceiveState::Offer,
-            StateDetail { verification_code: Some(context.verification_code.clone()), sender: Some(peer.clone()), ..StateDetail::default() },
+            StateDetail {
+                verification_code: Some(context.verification_code.clone()),
+                sender: Some(peer.clone()),
+                ..StateDetail::default()
+            },
         );
 
         let accepted = self.ask(&offer, &context, frames).await?;
@@ -428,28 +508,43 @@ impl Machine {
                 }))
                 .await
                 .map_err(lost)?;
-            return Ok(Step::Finish(ReceiveResult::Declined { reason: "declined by receiver".into() }));
+            return Ok(Step::Finish(ReceiveResult::Declined {
+                reason: "declined by receiver".into(),
+            }));
         }
 
-        *self.shared.transfer_id.lock().expect("transfer id lock") = Some(offer.transfer_id.clone());
+        *self.shared.transfer_id.lock().expect("transfer id lock") =
+            Some(offer.transfer_id.clone());
         self.transfer = Some(ActiveTransfer {
             transfer_id: offer.transfer_id.clone(),
-            files: offer.files.iter().map(|file| (file.id.clone(), file.clone())).collect(),
+            files: offer
+                .files
+                .iter()
+                .map(|file| (file.id.clone(), file.clone()))
+                .collect(),
             total_bytes: offer.total_bytes,
             received_bytes: 0,
             current: None,
             completed: Vec::new(),
         });
         self.outbox
-            .control(&ControlMessage::Accept(Accept { transfer_id: offer.transfer_id }))
+            .control(&ControlMessage::Accept(Accept {
+                transfer_id: offer.transfer_id,
+            }))
             .await
             .map_err(lost)?;
-        self.shared.emit(ReceiveState::Receiving, StateDetail::default());
+        self.shared
+            .emit(ReceiveState::Receiving, StateDetail::default());
         Ok(Step::Continue)
     }
 
     /// Waits for the user's decision while still watching the connection and the local cancel.
-    async fn ask(&self, offer: &Offer, context: &OfferContext, frames: &mut mpsc::Receiver<ReadEvent>) -> Result<bool, Stop> {
+    async fn ask(
+        &self,
+        offer: &Offer,
+        context: &OfferContext,
+        frames: &mut mpsc::Receiver<ReadEvent>,
+    ) -> Result<bool, Stop> {
         let delegate = self.shared.delegate.clone();
         let decision = delegate.on_offer(offer, context);
         tokio::pin!(decision);
@@ -476,7 +571,11 @@ impl Machine {
     }
 
     async fn open_active(&mut self, meta: &FileMeta) -> Result<(), Stop> {
-        let transfer_id = self.transfer.as_ref().map(|t| t.transfer_id.clone()).unwrap_or_default();
+        let transfer_id = self
+            .transfer
+            .as_ref()
+            .map(|t| t.transfer_id.clone())
+            .unwrap_or_default();
         let sink = self
             .shared
             .delegate
@@ -484,12 +583,23 @@ impl Machine {
             .await
             .map_err(|e| Stop::Failed(format!("could not create {}: {e}", meta.name)))?;
         if let Some(transfer) = &mut self.transfer {
-            transfer.current = Some(ActiveFile { meta: meta.clone(), sink, hasher: Sha256::new(), expected_index: 0, bytes: 0 });
+            transfer.current = Some(ActiveFile {
+                meta: meta.clone(),
+                sink,
+                hasher: Sha256::new(),
+                expected_index: 0,
+                bytes: 0,
+            });
         }
         Ok(())
     }
 
-    async fn handle_chunk(&mut self, header: ChunkHeader, header_bytes: &[u8], ciphertext: &[u8]) -> Result<(), Stop> {
+    async fn handle_chunk(
+        &mut self,
+        header: ChunkHeader,
+        header_bytes: &[u8],
+        ciphertext: &[u8],
+    ) -> Result<(), Stop> {
         let Some(session) = &self.session else {
             return Err(Stop::Failed("chunk without an accepted offer".into()));
         };
@@ -529,7 +639,11 @@ impl Machine {
             return Err(Stop::Failed("chunk arrived out of order".into()));
         }
 
-        active.sink.write(&plaintext).await.map_err(|e| Stop::Failed(format!("could not write {}: {e}", meta.name)))?;
+        active
+            .sink
+            .write(&plaintext)
+            .await
+            .map_err(|e| Stop::Failed(format!("could not write {}: {e}", meta.name)))?;
         active.hasher.update(&plaintext);
         active.expected_index += 1;
         active.bytes += plaintext.len() as u64;
@@ -575,12 +689,17 @@ impl Machine {
         let transfer = self.transfer.as_mut().expect("checked above");
         let active = transfer.current.take().expect("opened above");
         let digest = hex::encode(active.hasher.clone().finalize());
-        let complete = active.expected_index == end.chunk_count && end.chunk_count == meta.chunk_count;
+        let complete =
+            active.expected_index == end.chunk_count && end.chunk_count == meta.chunk_count;
         let hash_matches = digest == meta.sha256 && end.sha256 == meta.sha256;
 
         if !complete || !hash_matches {
             active.sink.abort().await;
-            let reason = if !complete { "missing chunks" } else { "hash mismatch" };
+            let reason = if !complete {
+                "missing chunks"
+            } else {
+                "hash mismatch"
+            };
             let _ = self
                 .outbox
                 .control(&ControlMessage::Complete(Complete {
@@ -590,11 +709,20 @@ impl Machine {
                     reason: Some(reason.into()),
                 }))
                 .await;
-            return Ok(Step::Finish(ReceiveResult::Error { error: format!("{}: {reason}", meta.name) }));
+            return Ok(Step::Finish(ReceiveResult::Error {
+                error: format!("{}: {reason}", meta.name),
+            }));
         }
 
-        let location = active.sink.finish().await.map_err(|e| Stop::Failed(format!("could not save {}: {e}", meta.name)))?;
-        transfer.completed.push(ReceivedFile { meta: meta.clone(), location: location.clone() });
+        let location = active
+            .sink
+            .finish()
+            .await
+            .map_err(|e| Stop::Failed(format!("could not save {}: {e}", meta.name)))?;
+        transfer.completed.push(ReceivedFile {
+            meta: meta.clone(),
+            location: location.clone(),
+        });
         self.shared.delegate.on_file_complete(&meta, &location);
         self.outbox
             .control(&ControlMessage::Complete(Complete {
@@ -618,7 +746,9 @@ fn validate_offer(offer: &Offer) -> Result<(), Stop> {
     let fail = |text: String| Err(Stop::Failed(text));
     let mut total: u64 = 0;
     for file in &offer.files {
-        total = total.checked_add(file.size).ok_or_else(|| Stop::Failed("offer size overflows".into()))?;
+        total = total
+            .checked_add(file.size)
+            .ok_or_else(|| Stop::Failed("offer size overflows".into()))?;
     }
     if total != offer.total_bytes {
         return fail("offer totalBytes does not match its files".into());

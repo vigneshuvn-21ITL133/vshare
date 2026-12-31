@@ -75,7 +75,14 @@ pub struct SenderOptions {
 
 impl SenderOptions {
     pub fn new(device: DeviceInfo, files: Vec<Arc<dyn FileSource>>) -> Self {
-        Self { device, files, pair_token: None, chunk_size: CHUNK_SIZE, on_state: None, on_progress: None }
+        Self {
+            device,
+            files,
+            pair_token: None,
+            chunk_size: CHUNK_SIZE,
+            on_state: None,
+            on_progress: None,
+        }
     }
 }
 
@@ -108,10 +115,24 @@ impl SenderShared {
         if !changed {
             return;
         }
-        self.emit(if paused { SendState::Paused } else { SendState::Sending }, StateDetail::default());
+        self.emit(
+            if paused {
+                SendState::Paused
+            } else {
+                SendState::Sending
+            },
+            StateDetail::default(),
+        );
         if !from_peer {
-            let body = Control { transfer_id: transfer_id.to_owned(), reason: None };
-            outbox.control_nowait(&if paused { ControlMessage::Pause(body) } else { ControlMessage::Resume(body) });
+            let body = Control {
+                transfer_id: transfer_id.to_owned(),
+                reason: None,
+            };
+            outbox.control_nowait(&if paused {
+                ControlMessage::Pause(body)
+            } else {
+                ControlMessage::Resume(body)
+            });
         }
     }
 }
@@ -131,11 +152,13 @@ impl SenderHandle {
 
     /// Pauses sending. The receiver is told, so its screen can show it.
     pub fn pause(&self) {
-        self.shared.set_paused(true, &self.outbox, &self.transfer_id, false);
+        self.shared
+            .set_paused(true, &self.outbox, &self.transfer_id, false);
     }
 
     pub fn resume(&self) {
-        self.shared.set_paused(false, &self.outbox, &self.transfer_id, false);
+        self.shared
+            .set_paused(false, &self.outbox, &self.transfer_id, false);
     }
 
     pub fn cancel(&self) {
@@ -187,7 +210,9 @@ impl Mailbox {
                 Ok(())
             }
             Some(Inbound::PeerCancelled) => Err(Stop::Cancelled),
-            Some(Inbound::Closed(error)) => Err(Stop::Lost(error.unwrap_or_else(|| "connection closed".into()))),
+            Some(Inbound::Closed(error)) => Err(Stop::Lost(
+                error.unwrap_or_else(|| "connection closed".into()),
+            )),
         }
     }
 
@@ -205,7 +230,11 @@ impl Mailbox {
     }
 
     /// Waits for a message that satisfies `matches`. Other messages are discarded.
-    async fn wait(&mut self, matches: impl Fn(&ControlMessage) -> bool, timeout: Option<Duration>) -> Result<ControlMessage, Stop> {
+    async fn wait(
+        &mut self,
+        matches: impl Fn(&ControlMessage) -> bool,
+        timeout: Option<Duration>,
+    ) -> Result<ControlMessage, Stop> {
         let deadline = timeout.map(|limit| tokio::time::Instant::now() + limit);
         loop {
             if let Some(position) = self.pending.iter().position(&matches) {
@@ -246,7 +275,13 @@ impl Sender {
             finished: AtomicBool::new(false),
             on_state: options.on_state.clone(),
         });
-        Self { options, transfer_id: random_hex(16), outbox, out_rx: Some(out_rx), shared }
+        Self {
+            options,
+            transfer_id: random_hex(16),
+            outbox,
+            out_rx: Some(out_rx),
+            shared,
+        }
     }
 
     pub fn transfer_id(&self) -> &str {
@@ -254,7 +289,11 @@ impl Sender {
     }
 
     pub fn handle(&self) -> SenderHandle {
-        SenderHandle { transfer_id: self.transfer_id.clone(), outbox: self.outbox.clone(), shared: self.shared.clone() }
+        SenderHandle {
+            transfer_id: self.transfer_id.clone(),
+            outbox: self.outbox.clone(),
+            shared: self.shared.clone(),
+        }
     }
 
     /// Runs the transfer to the end and returns how it went. Never panics on peer input.
@@ -263,7 +302,10 @@ impl Sender {
         S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
     {
         let (read_half, write_half) = tokio::io::split(stream);
-        let out_rx = self.out_rx.take().expect("run consumes the sender, so it runs once");
+        let out_rx = self
+            .out_rx
+            .take()
+            .expect("run consumes the sender, so it runs once");
         let writer = tokio::spawn(writer_task(write_half, out_rx));
 
         let (in_tx, in_rx) = mpsc::unbounded_channel();
@@ -277,7 +319,11 @@ impl Sender {
             self.shared.clone(),
         ));
 
-        let mut mailbox = Mailbox { rx: in_rx, pending: VecDeque::new(), cancel: self.shared.cancel.clone() };
+        let mut mailbox = Mailbox {
+            rx: in_rx,
+            pending: VecDeque::new(),
+            cancel: self.shared.cancel.clone(),
+        };
         let result = match self.protocol(&mut mailbox, &window).await {
             Ok(()) => SendResult::Done,
             Err(Stop::Declined(reason)) => SendResult::Declined { reason },
@@ -296,9 +342,15 @@ impl Sender {
         self.shared.finished.store(true, Ordering::SeqCst);
         match &result {
             SendResult::Done => self.shared.emit(SendState::Done, StateDetail::default()),
-            SendResult::Declined { reason } => self.shared.emit(SendState::Declined, StateDetail::reason(reason)),
-            SendResult::Cancelled => self.shared.emit(SendState::Cancelled, StateDetail::default()),
-            SendResult::Error { error } => self.shared.emit(SendState::Error, StateDetail::error(error)),
+            SendResult::Declined { reason } => self
+                .shared
+                .emit(SendState::Declined, StateDetail::reason(reason)),
+            SendResult::Cancelled => self
+                .shared
+                .emit(SendState::Cancelled, StateDetail::default()),
+            SendResult::Error { error } => self
+                .shared
+                .emit(SendState::Error, StateDetail::error(error)),
         }
 
         self.outbox.close().await;
@@ -317,7 +369,8 @@ impl Sender {
         let local_nonce = random_hex(16);
 
         // Say hello first, so the receiver's hello timer is satisfied right away.
-        self.shared.emit(SendState::Connecting, StateDetail::default());
+        self.shared
+            .emit(SendState::Connecting, StateDetail::default());
         let hello = ControlMessage::Hello(Hello {
             version: PROTOCOL_VERSION,
             device: self.options.device.clone(),
@@ -325,10 +378,16 @@ impl Sender {
             nonce: local_nonce.clone(),
             pair_token: self.options.pair_token.clone(),
         });
-        mailbox.guard(self.outbox.control(&hello)).await?.map_err(lost)?;
+        mailbox
+            .guard(self.outbox.control(&hello))
+            .await?
+            .map_err(lost)?;
 
         let reply = mailbox
-            .wait(|m| matches!(m, ControlMessage::Hello(_) | ControlMessage::Reject(_)), Some(HELLO_TIMEOUT))
+            .wait(
+                |m| matches!(m, ControlMessage::Hello(_) | ControlMessage::Reject(_)),
+                Some(HELLO_TIMEOUT),
+            )
             .await?;
         let remote = match reply {
             ControlMessage::Reject(reject) => return Err(Stop::Declined(reject.reason)),
@@ -338,7 +397,10 @@ impl Sender {
 
         let session = derive_session(&keypair, &remote.pub_key, &local_nonce, &remote.nonce)
             .map_err(|e| Stop::Failed(e.to_string()))?;
-        self.shared.emit(SendState::Verifying, StateDetail::code(&session.verification_code));
+        self.shared.emit(
+            SendState::Verifying,
+            StateDetail::code(&session.verification_code),
+        );
 
         // The receiver waits for the OFFER with no time limit, so hashing can take as long as it needs.
         let mut metas = Vec::with_capacity(files.len());
@@ -360,19 +422,30 @@ impl Sender {
         }
 
         let total_bytes: u64 = metas.iter().map(|meta| meta.size).sum();
-        let offer = ControlMessage::Offer(Offer { transfer_id: self.transfer_id.clone(), files: metas.clone(), total_bytes });
-        mailbox.guard(self.outbox.control(&offer)).await?.map_err(lost)?;
+        let offer = ControlMessage::Offer(Offer {
+            transfer_id: self.transfer_id.clone(),
+            files: metas.clone(),
+            total_bytes,
+        });
+        mailbox
+            .guard(self.outbox.control(&offer))
+            .await?
+            .map_err(lost)?;
 
         self.shared.emit(SendState::Waiting, StateDetail::default());
         let decision = mailbox
-            .wait(|m| matches!(m, ControlMessage::Accept(_) | ControlMessage::Reject(_)), None)
+            .wait(
+                |m| matches!(m, ControlMessage::Accept(_) | ControlMessage::Reject(_)),
+                None,
+            )
             .await?;
         if let ControlMessage::Reject(reject) = decision {
             return Err(Stop::Declined(reject.reason));
         }
 
         self.shared.emit(SendState::Sending, StateDetail::default());
-        self.send_all_files(mailbox, window, &session, &metas, total_bytes).await
+        self.send_all_files(mailbox, window, &session, &metas, total_bytes)
+            .await
     }
 
     async fn send_all_files(
@@ -395,7 +468,11 @@ impl Sender {
                 while *pause_rx.borrow_and_update() {
                     let _ = mailbox.guard(pause_rx.changed()).await?;
                 }
-                mailbox.guard(window.acquire()).await?.map_err(|_| Stop::Lost("connection closed".into()))?.forget();
+                mailbox
+                    .guard(window.acquire())
+                    .await?
+                    .map_err(|_| Stop::Lost("connection closed".into()))?
+                    .forget();
 
                 let offset = index * chunk_size;
                 let length = chunk_size.min(meta.size - offset) as usize;
@@ -413,11 +490,15 @@ impl Sender {
                     file_index: file_index as u32,
                     index,
                 };
-                let header_bytes = serde_json::to_vec(&header).map_err(|e| Stop::Failed(e.to_string()))?;
+                let header_bytes =
+                    serde_json::to_vec(&header).map_err(|e| Stop::Failed(e.to_string()))?;
                 let ciphertext = session
                     .encrypt_chunk(&header, &header_bytes, &plaintext)
                     .map_err(|e| Stop::Failed(e.to_string()))?;
-                mailbox.guard(self.outbox.chunk(&header_bytes, &ciphertext)).await?.map_err(lost)?;
+                mailbox
+                    .guard(self.outbox.chunk(&header_bytes, &ciphertext))
+                    .await?
+                    .map_err(lost)?;
 
                 file_bytes += length as u64;
                 if let Some(callback) = &self.options.on_progress {
@@ -448,17 +529,23 @@ impl Sender {
                 chunk_count: meta.chunk_count,
                 sha256: meta.sha256.clone(),
             });
-            mailbox.guard(self.outbox.control(&end)).await?.map_err(lost)?;
+            mailbox
+                .guard(self.outbox.control(&end))
+                .await?
+                .map_err(lost)?;
 
             let file_id = meta.id.clone();
             let complete = mailbox
-                .wait(move |m| matches!(m, ControlMessage::Complete(c) if c.file_id == file_id), None)
+                .wait(
+                    move |m| matches!(m, ControlMessage::Complete(c) if c.file_id == file_id),
+                    None,
+                )
                 .await?;
             if let ControlMessage::Complete(complete) = complete {
                 if !complete.ok {
-                    return Err(Stop::Failed(
-                        complete.reason.unwrap_or_else(|| format!("receiver could not save {}", file.name())),
-                    ));
+                    return Err(Stop::Failed(complete.reason.unwrap_or_else(|| {
+                        format!("receiver could not save {}", file.name())
+                    })));
                 }
             }
         }
@@ -493,7 +580,9 @@ async fn read_loop<R: AsyncRead + Unpin>(
             }
         };
         if frame.kind != KIND_JSON {
-            let _ = to_protocol.send(Inbound::Closed(Some("unexpected frame from the receiver".into())));
+            let _ = to_protocol.send(Inbound::Closed(Some(
+                "unexpected frame from the receiver".into(),
+            )));
             return;
         }
         let message = match parse_control(&frame.body) {

@@ -46,20 +46,31 @@ impl ReceiverDelegate for AcceptAll {
 }
 
 fn device(id: &str) -> DeviceInfo {
-    DeviceInfo { id: id.into(), name: id.into(), platform: DevicePlatform::Android }
+    DeviceInfo {
+        id: id.into(),
+        name: id.into(),
+        platform: DevicePlatform::Android,
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_transfer_runs_over_the_pump_and_both_ends_clean_up() {
     let (a, b) = UnixStream::pair().unwrap();
-    let (a_ended, b_ended) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let (a_ended, b_ended) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
     let sender_stream = wrap(a, a_ended.clone());
     let receiver_stream = wrap(b, b_ended.clone());
 
-    let data: Vec<u8> = (0..12 * 1024 * 1024 + 321).map(|i| (i * 7 % 253) as u8).collect();
+    let data: Vec<u8> = (0..12 * 1024 * 1024 + 321)
+        .map(|i| (i * 7 % 253) as u8)
+        .collect();
     let store = MemoryStore::default();
-    let sources: Vec<Arc<dyn FileSource>> =
-        vec![MemorySource::new("big.bin", data.clone()), MemorySource::new("note.txt", b"hi".to_vec())];
+    let sources: Vec<Arc<dyn FileSource>> = vec![
+        MemorySource::new("big.bin", data.clone()),
+        MemorySource::new("note.txt", b"hi".to_vec()),
+    ];
 
     let receiver = Receiver::new(device("receiver-phone"), Arc::new(AcceptAll(store.clone())));
     let sender = Sender::new(SenderOptions::new(device("sender-pc-001"), sources));
@@ -86,10 +97,13 @@ async fn a_peer_that_vanishes_ends_the_stream_instead_of_hanging() {
     let mut stream = wrap(a, ended.clone());
     drop(b); // the other phone walks out of range
     let mut buffer = [0u8; 16];
-    let n = tokio::time::timeout(std::time::Duration::from_secs(5), tokio::io::AsyncReadExt::read(&mut stream, &mut buffer))
-        .await
-        .expect("read must not hang")
-        .unwrap();
+    let n = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        tokio::io::AsyncReadExt::read(&mut stream, &mut buffer),
+    )
+    .await
+    .expect("read must not hang")
+    .unwrap();
     assert_eq!(n, 0);
     drop(stream);
     for _ in 0..100 {
