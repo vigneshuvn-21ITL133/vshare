@@ -279,10 +279,10 @@ export const useStore = create<AppState>((set, get) => {
         finish(id, "done", null);
         return;
       }
-      const reason = result.state === "error" ? result.error : result.state === "declined" ? result.reason : null;
+      const reason = result.state === "error" || result.state === "interrupted" ? result.error : result.state === "declined" ? result.reason : null;
       const status = result.state === "declined" ? "declined" : result.state === "cancelled" ? "cancelled" : "error";
       failureRow(entry, status, reason, savedLocations[0] ?? null);
-      finish(id, result.state, reason);
+      finish(id, result.state === "interrupted" ? "error" : result.state, reason);
     });
   };
 
@@ -320,10 +320,10 @@ export const useStore = create<AppState>((set, get) => {
         finish(id, "done", null);
         return;
       }
-      const reason = result.state === "error" ? result.error : result.state === "declined" ? result.reason : null;
+      const reason = result.state === "error" || result.state === "interrupted" ? result.error : result.state === "declined" ? result.reason : null;
       const status = result.state === "declined" ? "declined" : result.state === "cancelled" ? "cancelled" : "error";
       failureRow(entry, status, reason, null);
-      finish(id, result.state, reason);
+      finish(id, result.state === "interrupted" ? "error" : result.state, reason);
     });
 
     return { ok: true };

@@ -2,7 +2,7 @@ import { CHUNK_SIZE, HELLO_TIMEOUT_MS, PROTOCOL_VERSION, WINDOW_SIZE } from "./c
 import { Connection, type ByteSocket } from "./connection.js";
 import { chunkCountFor, hashSource, type FileSource } from "./files.js";
 import { deriveSession, encryptChunk, generateKeypair, randomHex, type Keypair, type SessionKeys } from "./crypto.js";
-import type { ChunkHeader, ControlMessage, DeviceInfo, FileMeta } from "./messages.js";
+import type { ChunkHeader, ControlMessage, DeviceInfo, FileMeta, ResumeEntry } from "./messages.js";
 
 const encoder = new TextEncoder();
 
@@ -16,6 +16,8 @@ export type SendState =
   | "done"
   | "declined"
   | "cancelled"
+  /** The connection dropped after the receiver accepted. The transfer can be resumed. */
+  | "interrupted"
   | "error";
 
 export interface SendProgress {
@@ -35,6 +37,11 @@ export interface SenderOptions {
   /** Token from the receiver's QR code. Omit for manual IP connections. */
   pairToken?: string;
   chunkSize?: number;
+  /**
+   * Continue an interrupted transfer. Pass the `transferId` and `chunkSize` of the earlier attempt.
+   * The files must be the same: a changed file is detected by its hash and restarts from zero.
+   */
+  resumeTransferId?: string;
   onState?: (state: SendState, detail?: { verificationCode?: string; reason?: string; error?: string }) => void;
   onProgress?: (progress: SendProgress) => void;
 }
@@ -43,6 +50,7 @@ export type SendResult =
   | { state: "done" }
   | { state: "declined"; reason: string }
   | { state: "cancelled" }
+  | { state: "interrupted"; transferId: string; error: string }
   | { state: "error"; error: string };
 
 type WaitedType = ControlMessage["type"];
@@ -97,7 +105,7 @@ class SendWindow {
  * Resolves with the outcome; never rejects.
  */
 export class Sender {
-  readonly transferId = randomHex(16);
+  readonly transferId: string;
 
   private connection: Connection;
   private keypair: Keypair;
@@ -108,6 +116,10 @@ export class Sender {
   private waiters: Waiter[] = [];
   private pauseGate?: { promise: Promise<void>; release: () => void };
   private finished = false;
+  /** True once the receiver accepted. A lost connection after that point is resumable. */
+  private accepted = false;
+  /** What the receiver already holds, by file id. Empty for a fresh transfer. */
+  private resumeEntries = new Map<string, ResumeEntry>();
   private outcome: Promise<SendResult>;
   private resolveOutcome!: (result: SendResult) => void;
 
@@ -115,11 +127,19 @@ export class Sender {
     socket: ByteSocket,
     private options: SenderOptions,
   ) {
+    this.transferId = options.resumeTransferId ?? randomHex(16);
     this.connection = new Connection(socket);
     this.keypair = generateKeypair();
     this.outcome = new Promise((resolve) => (this.resolveOutcome = resolve));
     this.connection.onMessage((message) => this.handleMessage(message));
-    this.connection.onClose((error) => this.finish({ state: "error", error: error?.message ?? "connection closed" }));
+    this.connection.onClose((error) => {
+      const text = error?.message ?? "connection closed";
+      this.finish(
+        this.accepted
+          ? { state: "interrupted", transferId: this.transferId, error: text }
+          : { state: "error", error: text },
+      );
+    });
   }
 
   start(): Promise<SendResult> {
@@ -186,7 +206,14 @@ export class Sender {
       }
 
       const totalBytes = this.metas.reduce((sum, meta) => sum + meta.size, 0);
-      this.connection.sendControl({ type: "OFFER", transferId: this.transferId, files: this.metas, totalBytes });
+      const resuming = this.options.resumeTransferId !== undefined;
+      this.connection.sendControl({
+        type: "OFFER",
+        transferId: this.transferId,
+        files: this.metas,
+        totalBytes,
+        ...(resuming ? { resume: true } : {}),
+      });
 
       this.emit("waiting");
       const decision = await this.waitFor(["ACCEPT", "REJECT"]);
@@ -195,6 +222,8 @@ export class Sender {
         return;
       }
 
+      this.readResume(decision, resuming);
+      this.accepted = true;
       this.emit("sending");
       await this.sendAllFiles(chunkSize);
       this.finish({ state: "done" });
@@ -213,9 +242,13 @@ export class Sender {
 
     for (const [fileIndex, file] of this.options.files.entries()) {
       const meta = this.metas[fileIndex];
-      let bytesSent = 0;
+      const held = this.resumeEntries.get(meta.id);
+      if (held?.done) continue; // finished in an earlier attempt
+      const firstChunk = held?.chunks ?? 0;
+      let bytesSent = Math.min(firstChunk * chunkSize, meta.size);
+      if (firstChunk > 0) this.emitProgress(fileIndex, file, bytesSent);
 
-      for (let index = 0; index < meta.chunkCount; index++) {
+      for (let index = firstChunk; index < meta.chunkCount; index++) {
         await this.waitWhilePaused();
         await this.window.acquire();
 
@@ -248,6 +281,22 @@ export class Sender {
       if (complete.type === "COMPLETE" && !complete.ok) {
         throw new Error(complete.reason ?? `receiver could not save ${file.name}`);
       }
+    }
+  }
+
+  /** Checks what the receiver says it already holds. A wrong answer is a protocol error. */
+  private readResume(decision: Extract<ControlMessage, { type: "ACCEPT" }>, asked: boolean): void {
+    this.resumeEntries.clear();
+    if (!decision.resume) return;
+    if (!asked) throw new Error("receiver sent resume data for a new transfer");
+    for (const entry of decision.resume) {
+      const meta = this.metas.find((candidate) => candidate.id === entry.fileId);
+      if (!meta) throw new Error("receiver sent resume data for an unknown file");
+      if (this.resumeEntries.has(entry.fileId)) throw new Error("receiver sent resume data twice for one file");
+      if (entry.chunks > meta.chunkCount || (entry.done && entry.chunks !== meta.chunkCount)) {
+        throw new Error("receiver sent invalid resume data");
+      }
+      this.resumeEntries.set(entry.fileId, entry);
     }
   }
 
@@ -377,6 +426,9 @@ export class Sender {
         break;
       case "cancelled":
         this.emit("cancelled");
+        break;
+      case "interrupted":
+        this.emit("interrupted", { error: result.error });
         break;
       case "error":
         this.emit("error", { error: result.error });
