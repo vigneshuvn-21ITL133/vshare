@@ -23,6 +23,12 @@ pub trait FileSink: Send + Sync {
     async fn write(&mut self, data: &[u8]) -> io::Result<()>;
     async fn finish(self: Box<Self>) -> io::Result<String>;
     async fn abort(self: Box<Self>);
+    /// Called instead of `abort` when the connection is lost mid-file. `chunks` is how many whole
+    /// chunks, counted from the start, were written. A sink that can continue later keeps the
+    /// partial data and remembers `chunks`. The default discards it, as `abort` does.
+    async fn suspend(self: Box<Self>, _chunks: u64) {
+        self.abort().await;
+    }
 }
 
 pub fn chunk_count_for(size: u64, chunk_size: u64) -> u64 {

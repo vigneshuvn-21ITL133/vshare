@@ -6,7 +6,7 @@
 //! HELLO goes out before the files are hashed. A receiver drops a connection that stays silent
 //! for [`HELLO_TIMEOUT`], and hashing a large file takes longer than that.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -36,6 +36,8 @@ pub enum SendState {
     Done,
     Declined,
     Cancelled,
+    /// The connection dropped after the receiver accepted. The transfer can be resumed.
+    Interrupted,
     Error,
 }
 
@@ -57,6 +59,9 @@ pub enum SendResult {
     Done,
     Declined { reason: String },
     Cancelled,
+    /// The connection dropped after the receiver accepted. Pass `transfer_id` (and the same chunk
+    /// size and files) to [`SenderOptions::resume`] to continue.
+    Interrupted { transfer_id: String, error: String },
     Error { error: String },
 }
 
@@ -69,6 +74,9 @@ pub struct SenderOptions {
     /// Token from the receiver's QR code. `None` for manual IP connections.
     pub pair_token: Option<String>,
     pub chunk_size: usize,
+    /// Continue an interrupted transfer: the `transfer_id` and `chunk_size` of the earlier attempt.
+    /// The files must be the same. A changed file is detected by its hash and restarts from zero.
+    pub resume_transfer_id: Option<String>,
     pub on_state: Option<StateFn>,
     pub on_progress: Option<ProgressFn>,
 }
@@ -80,6 +88,7 @@ impl SenderOptions {
             files,
             pair_token: None,
             chunk_size: CHUNK_SIZE,
+            resume_transfer_id: None,
             on_state: None,
             on_progress: None,
         }
@@ -90,6 +99,8 @@ struct SenderShared {
     cancel: CancellationToken,
     pause: watch::Sender<bool>,
     finished: AtomicBool,
+    /// True once the receiver accepted. A lost connection after that point is resumable.
+    accepted: AtomicBool,
     on_state: Option<StateFn>,
 }
 
@@ -273,11 +284,16 @@ impl Sender {
             cancel: CancellationToken::new(),
             pause,
             finished: AtomicBool::new(false),
+            accepted: AtomicBool::new(false),
             on_state: options.on_state.clone(),
         });
+        let transfer_id = options
+            .resume_transfer_id
+            .clone()
+            .unwrap_or_else(|| random_hex(16));
         Self {
             options,
-            transfer_id: random_hex(16),
+            transfer_id,
             outbox,
             out_rx: Some(out_rx),
             shared,
@@ -328,7 +344,16 @@ impl Sender {
             Ok(()) => SendResult::Done,
             Err(Stop::Declined(reason)) => SendResult::Declined { reason },
             Err(Stop::Cancelled) => SendResult::Cancelled,
-            Err(Stop::Lost(error)) => SendResult::Error { error },
+            Err(Stop::Lost(error)) => {
+                if self.shared.accepted.load(Ordering::SeqCst) {
+                    SendResult::Interrupted {
+                        transfer_id: self.transfer_id.clone(),
+                        error,
+                    }
+                } else {
+                    SendResult::Error { error }
+                }
+            }
             Err(Stop::Failed(error)) => {
                 let reason: String = error.chars().take(200).collect();
                 self.outbox.control_nowait(&ControlMessage::Cancel(Control {
@@ -348,6 +373,9 @@ impl Sender {
             SendResult::Cancelled => self
                 .shared
                 .emit(SendState::Cancelled, StateDetail::default()),
+            SendResult::Interrupted { error, .. } => self
+                .shared
+                .emit(SendState::Interrupted, StateDetail::error(error)),
             SendResult::Error { error } => self
                 .shared
                 .emit(SendState::Error, StateDetail::error(error)),
@@ -426,6 +454,7 @@ impl Sender {
             transfer_id: self.transfer_id.clone(),
             files: metas.clone(),
             total_bytes,
+            resume: self.options.resume_transfer_id.is_some().then_some(true),
         });
         mailbox
             .guard(self.outbox.control(&offer))
@@ -439,13 +468,44 @@ impl Sender {
                 None,
             )
             .await?;
-        if let ControlMessage::Reject(reject) = decision {
-            return Err(Stop::Declined(reject.reason));
-        }
+        let accept = match decision {
+            ControlMessage::Reject(reject) => return Err(Stop::Declined(reject.reason)),
+            ControlMessage::Accept(accept) => accept,
+            _ => return Err(Stop::Failed("unexpected reply to the offer".into())),
+        };
+        let held = read_resume(
+            &accept,
+            self.options.resume_transfer_id.is_some(),
+            &metas,
+        )?;
+        self.shared.accepted.store(true, Ordering::SeqCst);
 
         self.shared.emit(SendState::Sending, StateDetail::default());
-        self.send_all_files(mailbox, window, &session, &metas, total_bytes)
+        self.send_all_files(mailbox, window, &session, &metas, &held, total_bytes)
             .await
+    }
+
+    fn report_progress(
+        &self,
+        file_index: usize,
+        file_count: usize,
+        file: &Arc<dyn FileSource>,
+        file_bytes: u64,
+        bytes_before: u64,
+        total_bytes: u64,
+    ) {
+        if let Some(callback) = &self.options.on_progress {
+            callback(SendProgress {
+                transfer_id: self.transfer_id.clone(),
+                file_index,
+                file_count,
+                file_name: file.name().to_owned(),
+                file_bytes,
+                file_size: file.size(),
+                bytes_sent: bytes_before + file_bytes,
+                total_bytes,
+            });
+        }
     }
 
     async fn send_all_files(
@@ -454,6 +514,7 @@ impl Sender {
         window: &Arc<Semaphore>,
         session: &SessionKeys,
         metas: &[FileMeta],
+        held: &HashMap<String, ResumeEntry>,
         total_bytes: u64,
     ) -> Result<(), Stop> {
         let chunk_size = self.options.chunk_size as u64;
@@ -462,9 +523,19 @@ impl Sender {
 
         for (file_index, file) in self.options.files.iter().enumerate() {
             let meta = &metas[file_index];
-            let mut file_bytes = 0u64;
+            let entry = held.get(&meta.id);
+            if entry.is_some_and(|entry| entry.done) {
+                // Finished in an earlier attempt: nothing to send for this file.
+                bytes_before += meta.size;
+                continue;
+            }
+            let first_chunk = entry.map_or(0, |entry| entry.chunks);
+            let mut file_bytes = (first_chunk * chunk_size).min(meta.size);
+            if first_chunk > 0 {
+                self.report_progress(file_index, metas.len(), file, file_bytes, bytes_before, total_bytes);
+            }
 
-            for index in 0..meta.chunk_count {
+            for index in first_chunk..meta.chunk_count {
                 while *pause_rx.borrow_and_update() {
                     let _ = mailbox.guard(pause_rx.changed()).await?;
                 }
@@ -501,18 +572,7 @@ impl Sender {
                     .map_err(lost)?;
 
                 file_bytes += length as u64;
-                if let Some(callback) = &self.options.on_progress {
-                    callback(SendProgress {
-                        transfer_id: self.transfer_id.clone(),
-                        file_index,
-                        file_count: metas.len(),
-                        file_name: file.name().to_owned(),
-                        file_bytes,
-                        file_size: file.size(),
-                        bytes_sent: bytes_before + file_bytes,
-                        total_bytes,
-                    });
-                }
+                self.report_progress(file_index, metas.len(), file, file_bytes, bytes_before, total_bytes);
             }
             bytes_before += meta.size;
 
@@ -551,6 +611,32 @@ impl Sender {
         }
         Ok(())
     }
+}
+
+/// Checks what the receiver says it already holds. A wrong answer is a protocol error.
+fn read_resume(
+    accept: &Accept,
+    asked: bool,
+    metas: &[FileMeta],
+) -> Result<HashMap<String, ResumeEntry>, Stop> {
+    let mut held = HashMap::new();
+    let Some(entries) = &accept.resume else { return Ok(held) };
+    if !asked {
+        return Err(Stop::Failed("receiver sent resume data for a new transfer".into()));
+    }
+    for entry in entries {
+        let Some(meta) = metas.iter().find(|meta| meta.id == entry.file_id) else {
+            return Err(Stop::Failed("receiver sent resume data for an unknown file".into()));
+        };
+        if held.contains_key(&entry.file_id) {
+            return Err(Stop::Failed("receiver sent resume data twice for one file".into()));
+        }
+        if entry.chunks > meta.chunk_count || (entry.done && entry.chunks != meta.chunk_count) {
+            return Err(Stop::Failed("receiver sent invalid resume data".into()));
+        }
+        held.insert(entry.file_id.clone(), entry.clone());
+    }
+    Ok(held)
 }
 
 fn lost(error: crate::error::ProtocolError) -> Stop {
