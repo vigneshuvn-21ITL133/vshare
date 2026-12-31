@@ -556,11 +556,20 @@ function mapReceiveState(state: ReceiveState): TransferState {
       return "waiting";
     case "receiving":
       return "receiving";
+    case "interrupted":
+      return "error";
     default:
       return state;
   }
 }
 
 function mapSendState(state: SendState): TransferState {
-  return state === "preparing" ? "preparing" : state;
+  switch (state) {
+    case "preparing":
+      return "preparing";
+    case "interrupted":
+      return "error";
+    default:
+      return state;
+  }
 }
