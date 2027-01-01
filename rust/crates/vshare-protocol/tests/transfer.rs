@@ -311,3 +311,23 @@ async fn frames_split_across_one_byte_reads_still_parse() {
     assert_eq!(parsed.kind, framing::KIND_JSON);
     writer.await.unwrap();
 }
+
+/// Throughput of the protocol alone (crypto + hashing + framing, no disk or network).
+/// Run with: cargo test --release -p vshare-protocol --test transfer throughput -- --ignored --nocapture
+#[tokio::test]
+#[ignore]
+async fn throughput() {
+    let size = 256 * 1024 * 1024;
+    let store = MemoryStore::default();
+    let delegate = Arc::new(Delegate::new(&store));
+    let started = std::time::Instant::now();
+    let run = transfer(vec![("big", pattern(size, 9))], delegate, 1024 * 1024).await;
+    let secs = started.elapsed().as_secs_f64();
+    assert_eq!(run.send, SendResult::Done);
+    println!(
+        "protocol throughput: {:.0} MB/s ({:.1}s for {} MiB)",
+        size as f64 / 1e6 / secs,
+        secs,
+        size >> 20
+    );
+}
