@@ -311,3 +311,25 @@ async fn frames_split_across_one_byte_reads_still_parse() {
     assert_eq!(parsed.kind, framing::KIND_JSON);
     writer.await.unwrap();
 }
+
+#[tokio::test]
+async fn any_window_size_delivers_the_same_bytes() {
+    for window in [0usize, 1, 2, 32, 1000] {
+        let store = MemoryStore::default();
+        let delegate = Arc::new(Delegate::new(&store));
+        let data = pattern(9 * 1024 * 1024 + 3, 11);
+        let (a, b) = duplex(256 * 1024);
+        let source: Arc<dyn FileSource> = MemorySource::new("w", data.clone());
+        let mut options = SenderOptions::new(device("sender-device", "Phone"), vec![source]);
+        options.chunk_size = 256 * 1024;
+        options.window = window;
+        let receiver = Receiver::new(device("receiver-device", "PC"), delegate);
+        let (send, recv) = tokio::join!(Sender::new(options).run(a), receiver.run(b));
+        assert_eq!(send, SendResult::Done, "window {window}");
+        assert!(
+            matches!(recv, ReceiveResult::Done { .. }),
+            "window {window}"
+        );
+        assert_eq!(store.file("w").unwrap(), data, "window {window}");
+    }
+}

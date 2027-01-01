@@ -98,11 +98,16 @@ pub mod memory {
         }
     }
 
+    /// Bytes written so far and the number of whole chunks among them.
+    pub type Partial = (Vec<u8>, u64);
+
     /// Collects finished files by name and records the names of aborted ones.
     #[derive(Default, Clone)]
     pub struct MemoryStore {
         pub files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
         pub aborted: Arc<Mutex<Vec<String>>>,
+        /// Partial files kept by `suspend`: name -> (bytes written, whole chunks).
+        pub partials: Arc<Mutex<HashMap<String, Partial>>>,
     }
 
     impl MemoryStore {
@@ -111,6 +116,16 @@ pub mod memory {
                 name: name.into(),
                 data: Vec::new(),
                 store: self.clone(),
+                chunks: 0,
+            })
+        }
+        /// A sink that continues after bytes kept by an earlier `suspend`.
+        pub fn sink_after(&self, name: &str, data: Vec<u8>) -> Box<dyn FileSink> {
+            Box::new(MemorySink {
+                name: name.into(),
+                data,
+                store: self.clone(),
+                chunks: 0,
             })
         }
         pub fn file(&self, name: &str) -> Option<Vec<u8>> {
@@ -122,6 +137,7 @@ pub mod memory {
         name: String,
         data: Vec<u8>,
         store: MemoryStore,
+        chunks: u64,
     }
 
     #[async_trait]
@@ -140,6 +156,14 @@ pub mod memory {
         }
         async fn abort(self: Box<Self>) {
             self.store.aborted.lock().unwrap().push(self.name);
+        }
+        async fn suspend(self: Box<Self>, chunks: u64) {
+            let _ = self.chunks;
+            self.store
+                .partials
+                .lock()
+                .unwrap()
+                .insert(self.name, (self.data, chunks));
         }
     }
 }

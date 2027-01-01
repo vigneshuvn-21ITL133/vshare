@@ -14,6 +14,9 @@ pub const CHUNK_SIZE: usize = 1024 * 1024;
 /// Maximum chunks awaiting acknowledgement at once.
 pub const WINDOW_SIZE: usize = 4;
 
+/// Largest chunk window a sender may use. Bounds memory to `MAX_WINDOW * chunk size` per transfer.
+pub const MAX_WINDOW: usize = 32;
+
 /// Largest frame body accepted from a peer. Guards against memory exhaustion.
 pub const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 

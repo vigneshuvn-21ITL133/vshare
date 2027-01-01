@@ -321,7 +321,7 @@ impl Hub {
                     hub.record_failure(&id, HistoryStatus::Cancelled, None);
                     hub.finish(&id, TransferState::Cancelled, None);
                 }
-                ReceiveResult::Error { error } => {
+                ReceiveResult::Error { error } | ReceiveResult::Interrupted { error, .. } => {
                     hub.record_failure(&id, HistoryStatus::Error, Some(&error));
                     hub.finish(&id, TransferState::Error, Some(error));
                 }
@@ -525,7 +525,7 @@ impl Hub {
                     hub.record_failure(&id, HistoryStatus::Cancelled, None);
                     hub.finish(&id, TransferState::Cancelled, None);
                 }
-                SendResult::Error { error } => {
+                SendResult::Error { error } | SendResult::Interrupted { error, .. } => {
                     hub.record_failure(&id, HistoryStatus::Error, Some(&error));
                     hub.finish(&id, TransferState::Error, Some(error));
                 }
@@ -896,7 +896,7 @@ impl ReceiverDelegate for HubDelegate {
                 ReceiveState::Done => TransferState::Done,
                 ReceiveState::Declined => TransferState::Declined,
                 ReceiveState::Cancelled => TransferState::Cancelled,
-                ReceiveState::Error => TransferState::Error,
+                ReceiveState::Error | ReceiveState::Interrupted => TransferState::Error,
             };
         });
         self.hub.emit_now();
@@ -941,7 +941,7 @@ fn map_send_state(state: SendState) -> TransferState {
         SendState::Done => TransferState::Done,
         SendState::Declined => TransferState::Declined,
         SendState::Cancelled => TransferState::Cancelled,
-        SendState::Error => TransferState::Error,
+        SendState::Error | SendState::Interrupted => TransferState::Error,
     }
 }
 

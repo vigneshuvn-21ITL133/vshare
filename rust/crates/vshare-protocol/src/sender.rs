@@ -17,7 +17,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, watch, Semaphore};
 use tokio_util::sync::CancellationToken;
 
-use crate::constants::{CHUNK_SIZE, HELLO_TIMEOUT, PROTOCOL_VERSION, WINDOW_SIZE};
+use crate::constants::{CHUNK_SIZE, HELLO_TIMEOUT, MAX_WINDOW, PROTOCOL_VERSION, WINDOW_SIZE};
 use crate::crypto::{derive_session, random_hex, Keypair, SessionKeys};
 use crate::files::{chunk_count_for, hash_source, FileSource};
 use crate::framing::{read_frame, KIND_JSON};
@@ -57,12 +57,19 @@ pub struct SendProgress {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SendResult {
     Done,
-    Declined { reason: String },
+    Declined {
+        reason: String,
+    },
     Cancelled,
     /// The connection dropped after the receiver accepted. Pass `transfer_id` (and the same chunk
     /// size and files) to [`SenderOptions::resume`] to continue.
-    Interrupted { transfer_id: String, error: String },
-    Error { error: String },
+    Interrupted {
+        transfer_id: String,
+        error: String,
+    },
+    Error {
+        error: String,
+    },
 }
 
 pub type StateFn = Arc<dyn Fn(SendState, StateDetail) + Send + Sync>;
@@ -74,6 +81,9 @@ pub struct SenderOptions {
     /// Token from the receiver's QR code. `None` for manual IP connections.
     pub pair_token: Option<String>,
     pub chunk_size: usize,
+    /// Chunks allowed in flight before the sender waits for acknowledgements. Clamped to
+    /// `1..=MAX_WINDOW`, so memory stays bounded.
+    pub window: usize,
     /// Continue an interrupted transfer: the `transfer_id` and `chunk_size` of the earlier attempt.
     /// The files must be the same. A changed file is detected by its hash and restarts from zero.
     pub resume_transfer_id: Option<String>,
@@ -88,6 +98,7 @@ impl SenderOptions {
             files,
             pair_token: None,
             chunk_size: CHUNK_SIZE,
+            window: WINDOW_SIZE,
             resume_transfer_id: None,
             on_state: None,
             on_progress: None,
@@ -325,11 +336,13 @@ impl Sender {
         let writer = tokio::spawn(writer_task(write_half, out_rx));
 
         let (in_tx, in_rx) = mpsc::unbounded_channel();
-        let window = Arc::new(Semaphore::new(WINDOW_SIZE));
+        let window_size = self.options.window.clamp(1, MAX_WINDOW);
+        let window = Arc::new(Semaphore::new(window_size));
         let reader = tokio::spawn(read_loop(
             read_half,
             in_tx,
             window.clone(),
+            window_size,
             self.transfer_id.clone(),
             self.outbox.clone(),
             self.shared.clone(),
@@ -473,11 +486,7 @@ impl Sender {
             ControlMessage::Accept(accept) => accept,
             _ => return Err(Stop::Failed("unexpected reply to the offer".into())),
         };
-        let held = read_resume(
-            &accept,
-            self.options.resume_transfer_id.is_some(),
-            &metas,
-        )?;
+        let held = read_resume(&accept, self.options.resume_transfer_id.is_some(), &metas)?;
         self.shared.accepted.store(true, Ordering::SeqCst);
 
         self.shared.emit(SendState::Sending, StateDetail::default());
@@ -518,6 +527,7 @@ impl Sender {
         total_bytes: u64,
     ) -> Result<(), Stop> {
         let chunk_size = self.options.chunk_size as u64;
+        let window_size = self.options.window.clamp(1, MAX_WINDOW);
         let mut pause_rx = self.shared.pause.subscribe();
         let mut bytes_before = 0u64;
 
@@ -532,7 +542,14 @@ impl Sender {
             let first_chunk = entry.map_or(0, |entry| entry.chunks);
             let mut file_bytes = (first_chunk * chunk_size).min(meta.size);
             if first_chunk > 0 {
-                self.report_progress(file_index, metas.len(), file, file_bytes, bytes_before, total_bytes);
+                self.report_progress(
+                    file_index,
+                    metas.len(),
+                    file,
+                    file_bytes,
+                    bytes_before,
+                    total_bytes,
+                );
             }
 
             for index in first_chunk..meta.chunk_count {
@@ -572,13 +589,20 @@ impl Sender {
                     .map_err(lost)?;
 
                 file_bytes += length as u64;
-                self.report_progress(file_index, metas.len(), file, file_bytes, bytes_before, total_bytes);
+                self.report_progress(
+                    file_index,
+                    metas.len(),
+                    file,
+                    file_bytes,
+                    bytes_before,
+                    total_bytes,
+                );
             }
             bytes_before += meta.size;
 
             // Wait until every chunk in flight is acknowledged, then close the file.
             let drained = mailbox
-                .guard(window.acquire_many(WINDOW_SIZE as u32))
+                .guard(window.acquire_many(window_size as u32))
                 .await?
                 .map_err(|_| Stop::Lost("connection closed".into()))?;
             drop(drained);
@@ -620,16 +644,24 @@ fn read_resume(
     metas: &[FileMeta],
 ) -> Result<HashMap<String, ResumeEntry>, Stop> {
     let mut held = HashMap::new();
-    let Some(entries) = &accept.resume else { return Ok(held) };
+    let Some(entries) = &accept.resume else {
+        return Ok(held);
+    };
     if !asked {
-        return Err(Stop::Failed("receiver sent resume data for a new transfer".into()));
+        return Err(Stop::Failed(
+            "receiver sent resume data for a new transfer".into(),
+        ));
     }
     for entry in entries {
         let Some(meta) = metas.iter().find(|meta| meta.id == entry.file_id) else {
-            return Err(Stop::Failed("receiver sent resume data for an unknown file".into()));
+            return Err(Stop::Failed(
+                "receiver sent resume data for an unknown file".into(),
+            ));
         };
         if held.contains_key(&entry.file_id) {
-            return Err(Stop::Failed("receiver sent resume data twice for one file".into()));
+            return Err(Stop::Failed(
+                "receiver sent resume data twice for one file".into(),
+            ));
         }
         if entry.chunks > meta.chunk_count || (entry.done && entry.chunks != meta.chunk_count) {
             return Err(Stop::Failed("receiver sent invalid resume data".into()));
@@ -649,6 +681,7 @@ async fn read_loop<R: AsyncRead + Unpin>(
     mut reader: R,
     to_protocol: mpsc::UnboundedSender<Inbound>,
     window: Arc<Semaphore>,
+    window_size: usize,
     transfer_id: String,
     outbox: Outbox,
     shared: Arc<SenderShared>,
@@ -682,7 +715,7 @@ async fn read_loop<R: AsyncRead + Unpin>(
         match message {
             ControlMessage::ChunkAck(ack) => {
                 // Never let a misbehaving peer grow the window past its size.
-                if ack.transfer_id == transfer_id && window.available_permits() < WINDOW_SIZE {
+                if ack.transfer_id == transfer_id && window.available_permits() < window_size {
                     window.add_permits(1);
                 }
             }
