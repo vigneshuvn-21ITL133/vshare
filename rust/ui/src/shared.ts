@@ -3,12 +3,15 @@
 
 export type ThemeMode = "system" | "light" | "dark";
 
+export type Language = "en" | "ta";
+
 export interface Settings {
   deviceId: string;
   deviceName: string;
   port: number;
   downloadDir: string;
   theme: ThemeMode;
+  language: Language;
   /** Accept senders that connect by IP:port without scanning the QR code. */
   allowManualConnections: boolean;
 }

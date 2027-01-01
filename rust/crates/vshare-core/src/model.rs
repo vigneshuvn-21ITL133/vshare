@@ -11,6 +11,15 @@ pub enum ThemeMode {
     Dark,
 }
 
+/// Interface language. Older settings files have none, which reads as English.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    #[default]
+    En,
+    Ta,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
@@ -19,6 +28,8 @@ pub struct Settings {
     pub port: u16,
     pub download_dir: String,
     pub theme: ThemeMode,
+    #[serde(default)]
+    pub language: Language,
     /// Accept senders that connect by IP:port without scanning the QR code.
     pub allow_manual_connections: bool,
 }
@@ -31,6 +42,7 @@ pub struct SettingsPatch {
     pub port: Option<u16>,
     pub download_dir: Option<String>,
     pub theme: Option<ThemeMode>,
+    pub language: Option<Language>,
     pub allow_manual_connections: Option<bool>,
 }
 

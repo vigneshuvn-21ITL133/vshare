@@ -1,12 +1,15 @@
+import { Icon } from "./Icon";
+import { useT, type Key } from "../i18n";
+
 export type PageId = "home" | "send" | "receive" | "transfers" | "history" | "settings";
 
-const ITEMS: Array<{ id: PageId; label: string; icon: string }> = [
-  { id: "home", label: "Home", icon: "⌂" },
-  { id: "send", label: "Send", icon: "↑" },
-  { id: "receive", label: "Receive", icon: "↓" },
-  { id: "transfers", label: "Transfers", icon: "⇄" },
-  { id: "history", label: "History", icon: "◷" },
-  { id: "settings", label: "Settings", icon: "⚙" },
+const ITEMS: Array<{ id: PageId; label: Key; icon: string }> = [
+  { id: "home", label: "nav.home", icon: "home" },
+  { id: "send", label: "nav.send", icon: "send" },
+  { id: "receive", label: "nav.receive", icon: "receive" },
+  { id: "transfers", label: "nav.transfers", icon: "transfers" },
+  { id: "history", label: "nav.history", icon: "history" },
+  { id: "settings", label: "nav.settings", icon: "settings" },
 ];
 
 interface Props {
@@ -18,27 +21,31 @@ interface Props {
 }
 
 export function Sidebar({ active, onNavigate, deviceName, listening, activeCount }: Props) {
+  const t = useT();
   return (
     <aside className="sidebar">
       <div className="brand">
         <span className="brand-mark">V</span>
         <span>V_share</span>
       </div>
-      {ITEMS.map((item) => (
-        <button
-          key={item.id}
-          className={`nav-item${active === item.id ? " active" : ""}`}
-          onClick={() => onNavigate(item.id)}
-        >
-          <span className="nav-icon">{item.icon}</span>
-          <span>{item.label}</span>
-          {item.id === "transfers" && activeCount > 0 && <span className="badge accent" style={{ marginLeft: "auto" }}>{activeCount}</span>}
-        </button>
-      ))}
+      <nav className="nav" aria-label="Main">
+        {ITEMS.map((item) => (
+          <button
+            key={item.id}
+            className={`nav-item${active === item.id ? " active" : ""}`}
+            aria-current={active === item.id ? "page" : undefined}
+            onClick={() => onNavigate(item.id)}
+          >
+            <span className="nav-icon"><Icon name={item.icon} /></span>
+            <span className="nav-label">{t(item.label)}</span>
+            {item.id === "transfers" && activeCount > 0 && <span className="badge accent nav-badge">{activeCount}</span>}
+          </button>
+        ))}
+      </nav>
       <div className="sidebar-foot">
         <strong>{deviceName}</strong>
         <span className={`dot${listening ? " on" : ""}`} />
-        {listening ? "Online" : "Receiving off"}
+        {listening ? t("status.online") : t("status.off")}
       </div>
     </aside>
   );

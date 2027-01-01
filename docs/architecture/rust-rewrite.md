@@ -120,3 +120,26 @@ If 3 or 5 fail, keep `vshare-core` and write the platform layer as a Kotlin plug
 - [ ] Real-device test evidence in `docs/testing/`
 - [x] No force-push or deletion of production branches
 - [ ] Reviewed cutover PR listing removed legacy code
+
+## 5. Progress on issue #32 (branch `feature/vshare-unified-modernization`)
+
+Verified here (Linux, no Windows or Android device):
+
+| Item | State | Evidence |
+|---|---|---|
+| Resume interrupted transfers, Rust side | Done in the protocol crate | `tests/resume.rs`: resume skips stored chunks, restart from zero, old peer, tampered prefix fails the hash, other device cannot continue, all-done ends at once |
+| Resume: persistent partial files and app restart | **Not done.** The hub maps an interrupted transfer to the error state; nothing is kept on disk yet | |
+| Sender progress accounting | Already O(1) per chunk (total computed once, offsets kept incrementally) | `sender.rs` |
+| Bounded chunks in flight | `SenderOptions::window`, clamped to 1..=32 | `any_window_size_delivers_the_same_bytes` |
+| Multi-file transfers | Done in the protocol | `delivers_multiple_files_including_empty_and_multi_chunk` |
+| Durable queue, retry with backoff | Not started | |
+| Folder preview, thumbnails | Not started | |
+| TypeScript <-> Rust interop for resume | Not done (existing interop tests still pass) | |
+| Shared UI restyle (warm light theme, orange accent, dark theme, responsive bottom nav) | Done for Home, Transfers, History, Settings, offer dialog. Send and Receive pages take the new colors but keep their old layout | screenshots in `docs/design/rust-ui/` |
+| Live speed graph | Done from measured progress; empty when nothing is transferring | `throughput.ts` |
+| English and Tamil | Done for the pages above (113 keys, checked for parity). Send and Receive pages are still English only. The Tamil text needs review by a native speaker | `i18n.tsx` |
+| Language setting saved in Rust | Done, old settings files read as English | `store.rs` tests |
+
+Screenshots were produced with a mocked backend, so the transfers and history shown are sample data, not real activity.
+
+Not done and not possible here: real Windows and Android device tests, Android app, Rust Bluetooth switch-over from the C# bridge, installer and updater, CI builds for Windows and Android, trusted devices, PIN, browser receive links, share-sheet and Explorer integration.
