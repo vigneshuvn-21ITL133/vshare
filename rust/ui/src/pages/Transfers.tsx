@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Snapshot, TransferView } from "../shared";
 import { api, formatBytes, percent } from "../vshare";
 import { useT, type Key } from "../i18n";
+import { localizeError } from "../errors";
 import { Icon } from "../components/Icon";
 import { SpeedGraph } from "../components/SpeedGraph";
 import { formatSpeed, useThroughput } from "../throughput";
@@ -52,7 +53,7 @@ export function TransfersPage({ snapshot, notify }: { snapshot: Snapshot; notify
                 className="btn primary small"
                 onClick={async () => {
                   const result = await api.resumeSend?.(item.id);
-                  if (result && !result.ok) notify(`${t("transfers.resumeFailed")} (${result.error})`);
+                  if (result && !result.ok) notify(`${t("transfers.resumeFailed")} (${localizeError(result.error, t)})`);
                 }}
               >
                 {t("common.resume")}
@@ -166,7 +167,7 @@ function LiveRow({ transfer }: { transfer: TransferView }) {
           <span>{t("transfers.left", { time: left })}</span>
         ) : null}
       </div>
-      {transfer.error && <div className="error-text">{transfer.error}</div>}
+      {transfer.error && <div className="error-text">{localizeError(transfer.error, t)}</div>}
     </div>
   );
 }

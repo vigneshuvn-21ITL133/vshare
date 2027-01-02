@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { BluetoothDeviceInfo, PickedFile, SendOutcome, Snapshot } from "../shared";
 import type { PageId } from "../components/Sidebar";
 import { api, formatBytes } from "../vshare";
+import { useT } from "../i18n";
+import { localizeError } from "../errors";
 
 interface Props {
   snapshot: Snapshot;
@@ -13,6 +15,7 @@ interface Props {
 const LIST_LIMIT = 200;
 
 export function SendPage({ snapshot, notify, go }: Props) {
+  const t = useT();
   const [files, setFiles] = useState<PickedFile[]>([]);
   const [target, setTarget] = useState("");
   const [dragging, setDragging] = useState(false);
@@ -34,20 +37,20 @@ export function SendPage({ snapshot, notify, go }: Props) {
   }
 
   function fail(err: unknown, fallback: string) {
-    setError(err instanceof Error ? err.message : fallback);
+    setError(err instanceof Error ? localizeError(err.message, t) : fallback);
   }
 
   /** Dropped paths may be files or folders; the main process expands folders into their files. */
   function addPaths(paths: string[]) {
     if (paths.length === 0) return;
-    api.statFiles(paths).then(merge, (err: unknown) => fail(err, "Could not read those files."));
+    api.statFiles(paths).then(merge, (err: unknown) => fail(err, t("send.errRead")));
   }
 
   async function browse() {
     try {
       merge(await api.pickFiles());
     } catch (err) {
-      fail(err, "Could not open the file picker.");
+      fail(err, t("send.errPick"));
     }
   }
 
@@ -56,7 +59,7 @@ export function SendPage({ snapshot, notify, go }: Props) {
       setError(null);
       merge(await api.pickFolder());
     } catch (err) {
-      fail(err, "Could not read that folder.");
+      fail(err, t("send.errFolder"));
     }
   }
 
@@ -69,10 +72,10 @@ export function SendPage({ snapshot, notify, go }: Props) {
   function afterSend(outcome: SendOutcome, report: (message: string) => void) {
     if (outcome.ok) {
       setFiles([]);
-      notify("Sent. Approve the transfer on the other device if asked.");
+      notify(t("send.sent"));
       go("transfers");
     } else {
-      report(outcome.error);
+      report(localizeError(outcome.error, t));
     }
   }
 
@@ -91,7 +94,7 @@ export function SendPage({ snapshot, notify, go }: Props) {
       setDevices(result.devices);
     } else {
       setDevices(null);
-      setBtError(result.error);
+      setBtError(localizeError(result.error, t));
     }
   }
 
@@ -105,8 +108,8 @@ export function SendPage({ snapshot, notify, go }: Props) {
 
   return (
     <>
-      <h1 className="page-title">Send Files</h1>
-      <p className="page-sub">Drop files or folders here, or browse. Then paste the receiver's pairing link or address.</p>
+      <h1 className="page-title">{t("send.title")}</h1>
+      <p className="page-sub">{t("send.sub")}</p>
 
       <div className="grid-2" style={{ alignItems: "start" }}>
         <div className="stack">
@@ -114,21 +117,21 @@ export function SendPage({ snapshot, notify, go }: Props) {
             className={`dropzone${dragging ? " over" : ""}`}
           >
             <div className="up">⇪</div>
-            <div>Drag and drop files or folders</div>
-            <div className="small muted" style={{ marginBottom: 12 }}>Any size. Sent in encrypted 1 MB chunks.</div>
+            <div>{t("send.drop")}</div>
+            <div className="small muted" style={{ marginBottom: 12 }}>{t("send.dropHint")}</div>
             <div className="row" style={{ justifyContent: "center", gap: 8 }}>
-              <button className="btn" onClick={() => void browse()}>Browse files</button>
-              <button className="btn" onClick={() => void addFolder()}>Add folder</button>
+              <button className="btn" onClick={() => void browse()}>{t("send.browse")}</button>
+              <button className="btn" onClick={() => void addFolder()}>{t("send.addFolder")}</button>
             </div>
           </div>
 
           <div className="card">
             <div className="row" style={{ marginBottom: 6 }}>
-              <h3 style={{ margin: 0 }}>Selected ({files.length})</h3>
+              <h3 style={{ margin: 0 }}>{t("send.selected", { count: files.length })}</h3>
               <span className="spacer" />
-              {files.length > 0 && <button className="btn ghost small" onClick={() => setFiles([])}>Clear all</button>}
+              {files.length > 0 && <button className="btn ghost small" onClick={() => setFiles([])}>{t("send.clearAll")}</button>}
             </div>
-            {files.length === 0 && <div className="empty">No files selected yet.</div>}
+            {files.length === 0 && <div className="empty">{t("send.noneSelected")}</div>}
             {files.slice(0, LIST_LIMIT).map((file) => (
               <div className="list-row" key={file.path}>
                 <div className="file-icon">▤</div>
@@ -136,18 +139,18 @@ export function SendPage({ snapshot, notify, go }: Props) {
                   <strong>{file.name}</strong>
                   <span>{formatBytes(file.size)}</span>
                 </div>
-                <button className="icon-btn" aria-label={`Remove ${file.name}`} onClick={() => setFiles((current) => current.filter((item) => item.path !== file.path))}>✕</button>
+                <button className="icon-btn" aria-label={t("send.remove", { name: file.name })} onClick={() => setFiles((current) => current.filter((item) => item.path !== file.path))}>✕</button>
               </div>
             ))}
-            {files.length > LIST_LIMIT && <div className="small muted" style={{ marginTop: 8 }}>and {files.length - LIST_LIMIT} more</div>}
+            {files.length > LIST_LIMIT && <div className="small muted" style={{ marginTop: 8 }}>{t("send.more", { count: files.length - LIST_LIMIT })}</div>}
           </div>
         </div>
 
         <div className="stack">
           <div className="card">
-            <h3>Receiver</h3>
+            <h3>{t("send.receiver")}</h3>
             <div className="field">
-              <label htmlFor="target">Pairing link or address</label>
+              <label htmlFor="target">{t("send.target")}</label>
               <input
                 id="target"
                 className="input mono"
@@ -157,32 +160,30 @@ export function SendPage({ snapshot, notify, go }: Props) {
               />
             </div>
             <p className="small muted" style={{ marginTop: 0 }}>
-              On the phone, open Receive and copy the pairing link, or type the address shown under the QR code.
-              A link is one-time use and expires in two minutes.
+              {t("send.targetHelp")}
             </p>
             {error && <div className="error-text">{error}</div>}
             <div className="row" style={{ marginTop: 14 }}>
-              <span className="muted small">{files.length} file(s) · {formatBytes(total)}</span>
+              <span className="muted small">{t("send.summary", { count: files.length, noun: files.length === 1 ? t("common.file") : t("common.files"), size: formatBytes(total) })}</span>
               <span className="spacer" />
               <button className="btn primary" disabled={busy || files.length === 0 || target.trim() === ""} onClick={() => void send()}>
-                {busy ? "Connecting..." : `Send${files.length ? ` (${files.length}) ${formatBytes(total)}` : ""}`}
+                {busy ? t("send.connecting") : files.length ? t("send.buttonWith", { count: files.length, size: formatBytes(total) }) : t("send.button")}
               </button>
             </div>
           </div>
 
           <div className="card">
-            <h3>Send over Bluetooth</h3>
+            <h3>{t("send.bluetooth")}</h3>
             <p className="small muted" style={{ marginTop: 0 }}>
-              The phone must be paired with this PC in Windows settings, and V_share on the phone must have
-              "Receive over Bluetooth" turned on. Choose files on the left first.
+              {t("send.btHelp")}
             </p>
-            <button className="btn" disabled={btBusy} onClick={() => void loadPaired()}>Show paired phones</button>
+            <button className="btn" disabled={btBusy} onClick={() => void loadPaired()}>{t("send.showPaired")}</button>
             {btError && <div className="error-text">{btError}</div>}
-            {devices !== null && devices.length === 0 && <div className="empty">No paired devices found.</div>}
+            {devices !== null && devices.length === 0 && <div className="empty">{t("send.noPaired")}</div>}
             {devices?.map((device) => (
               <div className="list-row" key={device.address}>
                 <div className="file-meta">
-                  <strong>{device.name || "Unnamed device"}</strong>
+                  <strong>{device.name || t("send.unnamed")}</strong>
                   <span className="mono">{device.address}</span>
                 </div>
                 <button
@@ -190,7 +191,7 @@ export function SendPage({ snapshot, notify, go }: Props) {
                   disabled={btBusy || files.length === 0}
                   onClick={() => void sendOverBluetooth(device)}
                 >
-                  {btBusy ? "Sending..." : "Send"}
+                  {btBusy ? t("send.sending") : t("send.button")}
                 </button>
               </div>
             ))}

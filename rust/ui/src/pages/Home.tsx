@@ -2,6 +2,7 @@ import type { Snapshot } from "../shared";
 import type { PageId } from "../components/Sidebar";
 import { Icon } from "../components/Icon";
 import { useT, type Key } from "../i18n";
+import { localizeError } from "../errors";
 import { formatBytes, formatWhen } from "../vshare";
 
 interface Props {
@@ -31,7 +32,7 @@ export function Home({ snapshot, go }: Props) {
             {snapshot.listen.listening && address ? t("home.listening", { address }) : t("home.off")}
           </span>
         </div>
-        {snapshot.listen.error && <div className="error-text">{snapshot.listen.error}</div>}
+        {snapshot.listen.error && <div className="error-text">{localizeError(snapshot.listen.error, t)}</div>}
       </div>
 
       <div className="grid-2">
@@ -73,7 +74,7 @@ export function Home({ snapshot, go }: Props) {
               <div className="file-icon"><Icon name={entry.direction === "send" ? "send" : "receive"} size={16} /></div>
               <div className="file-meta">
                 <strong>{entry.name}</strong>
-                <span>{formatBytes(entry.size)} · {entry.direction === "send" ? t("history.sent") : t("history.received")} · {formatWhen(entry.when)}</span>
+                <span>{formatBytes(entry.size)} · {entry.direction === "send" ? t("history.sent") : t("history.received")} · {formatWhen(entry.when, t)}</span>
               </div>
               <span className={`badge ${entry.status === "done" ? "ok" : entry.status === "error" ? "bad" : ""}`}>
                 {t(`state.${entry.status}` as Key)}

@@ -39,10 +39,6 @@ export function App() {
     return () => media.removeEventListener("change", apply);
   }, [snapshot?.settings.theme]);
 
-  useEffect(() => {
-    document.documentElement.lang = snapshot?.settings.language ?? "en";
-  }, [snapshot?.settings.language]);
-
   const activeCount = snapshot?.transfers.length ?? 0;
   const pages = useMemo(
     () => ({

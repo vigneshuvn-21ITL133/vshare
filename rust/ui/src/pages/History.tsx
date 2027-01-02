@@ -66,7 +66,7 @@ function HistoryRow({ entry, notify }: { entry: HistoryEntry; notify: (text: str
       <div className="file-icon"><Icon name={entry.direction === "send" ? "send" : "receive"} size={16} /></div>
       <div className="file-meta">
         <strong>{entry.name}</strong>
-        <span>{formatBytes(entry.size)} · {entry.direction === "send" ? t("history.to") : t("history.fromPeer")} {entry.peer} · {formatWhen(entry.when)}</span>
+        <span>{formatBytes(entry.size)} · {entry.direction === "send" ? t("history.to") : t("history.fromPeer")} {entry.peer} · {formatWhen(entry.when, t)}</span>
       </div>
       <span className={`badge ${badge}`}>{label}</span>
       {entry.location && (

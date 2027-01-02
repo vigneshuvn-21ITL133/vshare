@@ -1,7 +1,8 @@
 import { useState } from "react";
 import type { Language, Snapshot, ThemeMode } from "../shared";
 import { api } from "../vshare";
-import { LANGUAGE_NAMES, useT } from "../i18n";
+import { useT } from "../i18n";
+import { LANGUAGES, languageInfo } from "../languages";
 
 interface Props {
   snapshot: Snapshot;
@@ -111,17 +112,24 @@ export function SettingsPage({ snapshot, notify }: Props) {
               ))}
             </div>
           </div>
-          <div className="row">
-            <span>{t("settings.language")}</span>
-            <span className="spacer" />
-            <div className="segmented">
-              {(["en", "ta"] as Language[]).map((code) => (
-                <button key={code} lang={code} aria-pressed={settings.language === code} className={settings.language === code ? "on" : ""} onClick={() => void api.updateSettings({ language: code })}>
-                  {LANGUAGE_NAMES[code]}
+          <div className="field" style={{ marginBottom: 0 }}>
+            <span id="language-label">{t("settings.language")}</span>
+            <div className="segmented wrap" role="group" aria-labelledby="language-label" style={{ marginTop: 8 }}>
+              {LANGUAGES.map((language) => (
+                <button
+                  key={language.code}
+                  lang={language.locale}
+                  dir={language.dir}
+                  aria-pressed={settings.language === language.code}
+                  className={settings.language === language.code ? "on" : ""}
+                  onClick={() => void api.updateSettings({ language: language.code as Language })}
+                >
+                  {language.native}
                 </button>
               ))}
             </div>
           </div>
+          {languageInfo(settings.language).review === "machine" && <p className="small muted" style={{ marginBottom: 0 }}>{t("settings.languageNote")}</p>}
         </div>
 
         <p className="small muted">{t("settings.planned")}</p>

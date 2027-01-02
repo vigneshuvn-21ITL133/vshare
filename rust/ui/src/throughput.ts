@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Snapshot } from "./shared";
+import { formatNumber } from "./vshare";
 
 export interface ThroughputSample {
   at: number;
@@ -55,5 +56,5 @@ export function formatSpeed(bytesPerSecond: number): string {
   const units = ["B/s", "KB/s", "MB/s", "GB/s"];
   const index = Math.min(Math.floor(Math.log(bytesPerSecond) / Math.log(1024)), units.length - 1);
   const value = bytesPerSecond / Math.pow(1024, index);
-  return `${value >= 100 || index === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[index]}`;
+  return `${formatNumber(value, value >= 100 || index === 0 ? 0 : 1)} ${units[index]}`;
 }

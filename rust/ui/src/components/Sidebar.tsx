@@ -28,7 +28,7 @@ export function Sidebar({ active, onNavigate, deviceName, listening, activeCount
         <span className="brand-mark">V</span>
         <span>V_share</span>
       </div>
-      <nav className="nav" aria-label="Main">
+      <nav className="nav" aria-label={t("nav.label")}>
         {ITEMS.map((item) => (
           <button
             key={item.id}
