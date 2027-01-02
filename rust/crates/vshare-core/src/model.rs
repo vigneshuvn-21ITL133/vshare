@@ -11,13 +11,74 @@ pub enum ThemeMode {
     Dark,
 }
 
-/// Interface language. Older settings files have none, which reads as English.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+/// Interface language. Older settings files have none, and a code this build does not know (a
+/// settings file written by a newer version, say) also reads as English.
+///
+/// The serde names are the BCP 47 codes used by the UI's language registry
+/// (`rust/ui/src/languages.ts`); `npm run check:locales` fails if the two lists differ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 pub enum Language {
     #[default]
+    #[serde(rename = "en")]
     En,
+    #[serde(rename = "zh-Hans")]
+    ZhHans,
+    #[serde(rename = "hi")]
+    Hi,
+    #[serde(rename = "es")]
+    Es,
+    #[serde(rename = "ar")]
+    Ar,
+    #[serde(rename = "fr")]
+    Fr,
+    #[serde(rename = "bn")]
+    Bn,
+    #[serde(rename = "pt")]
+    Pt,
+    #[serde(rename = "ta")]
     Ta,
+}
+
+impl<'de> Deserialize<'de> for Language {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let code = String::deserialize(deserializer)?;
+        Ok(Language::from_code(&code))
+    }
+}
+
+impl Language {
+    /// Unknown codes read as English rather than making the whole settings file unreadable.
+    pub fn from_code(code: &str) -> Language {
+        [
+            Language::En,
+            Language::ZhHans,
+            Language::Hi,
+            Language::Es,
+            Language::Ar,
+            Language::Fr,
+            Language::Bn,
+            Language::Pt,
+            Language::Ta,
+        ]
+        .into_iter()
+        .find(|language| language.code() == code)
+        .unwrap_or_default()
+    }
+
+    /// The code used in settings files, the UI and the locale file names.
+    pub fn code(self) -> &'static str {
+        match self {
+            Language::En => "en",
+            Language::ZhHans => "zh-Hans",
+            Language::Hi => "hi",
+            Language::Es => "es",
+            Language::Ar => "ar",
+            Language::Fr => "fr",
+            Language::Bn => "bn",
+            Language::Pt => "pt",
+            Language::Ta => "ta",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

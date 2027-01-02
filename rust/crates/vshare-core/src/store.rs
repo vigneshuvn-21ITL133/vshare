@@ -308,4 +308,33 @@ mod tests {
         let again = Store::open(&path, Settings::defaults("PC", "/d"));
         assert_eq!(again.settings().language, Language::Ta);
     }
+
+    #[test]
+    fn every_language_round_trips_through_settings_json() {
+        for language in [
+            Language::En,
+            Language::ZhHans,
+            Language::Hi,
+            Language::Es,
+            Language::Ar,
+            Language::Fr,
+            Language::Bn,
+            Language::Pt,
+            Language::Ta,
+        ] {
+            let json = serde_json::to_string(&language).unwrap();
+            assert_eq!(json, format!("\"{}\"", language.code()));
+            assert_eq!(serde_json::from_str::<Language>(&json).unwrap(), language);
+        }
+    }
+
+    #[test]
+    fn an_unknown_language_code_reads_as_english() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.json");
+        fs::write(&path, r#"{"settings":{"deviceId":"abc","deviceName":"N","port":47800,"downloadDir":"/d","theme":"dark","language":"xx-Future"},"history":[]}"#).unwrap();
+        let store = Store::open(&path, Settings::defaults("PC", "/d"));
+        assert_eq!(store.settings().device_id, "abc"); // the file was still read
+        assert_eq!(store.settings().language, Language::En);
+    }
 }
