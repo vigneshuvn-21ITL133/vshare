@@ -98,6 +98,15 @@ pub async fn send_files(
 }
 
 #[tauri::command]
+pub async fn resume_send(
+    state: State<'_, AppState>,
+    id: String,
+    target: Option<String>,
+) -> CmdResult<Outcome> {
+    Ok(state.hub.resume_send(&id, target).await)
+}
+
+#[tauri::command]
 pub async fn transfer_action(
     state: State<'_, AppState>,
     id: String,

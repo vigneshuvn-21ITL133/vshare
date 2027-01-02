@@ -58,3 +58,16 @@ Frames can split across reads, so decoders buffer until a whole frame arrives.
 - **Resume after a dropped connection is not in v1.** A retry sends the files again.
 - **Folder names.** `FileMeta.name` may be a relative path with `/` separators, for example `Trip/day1/a.txt`. A receiver checks every part: no empty parts, no `.` or `..`, no drive letters, no leading `/` or `\`, no control characters, and at most 512 characters in total. An offer with any unsafe name is rejected. Each receiver decides where the parts go; the desktop app creates folders under its download folder, and the Android app joins the parts into one file name.
 - An offer carries 1 to 10,000 files.
+
+## Resuming an interrupted transfer
+
+Both the TypeScript and the Rust implementation support this. It is optional, and an older peer simply ignores it and does a full transfer.
+
+1. The connection drops after the receiver accepted the offer. Keys are never stored, so the next attempt starts with a new `HELLO` and a new key exchange.
+2. The sender sends a new `OFFER` with the same `transferId` and `"resume": true`.
+3. The receiver still asks the user first. It then looks for what it kept and answers `ACCEPT` with `"resume": [{ "fileId", "chunks", "done" }]` (at most 10000 entries).
+4. The sender skips files marked `done` and starts the others at chunk `chunks`. If every file is done, the transfer ends right after `ACCEPT`.
+
+The receiver only reuses a partial file when the transfer id, the sender device id, and the file's name, size, SHA-256 and chunk size all match what it recorded, the file lies inside the current download folder, and the record is under 7 days old. It hashes the kept bytes again from disk, and the final SHA-256 of the whole file is still checked. Any mismatch deletes the partial file and the transfer restarts from zero. A sender that asked to resume but gets no `resume` list sends everything.
+
+Limits: the sender keeps the list of resumable sends in memory only (after an app restart the user sends again and the receiver still keeps its data); the old pair code lasts 2 minutes, so a later resume needs "Allow connections without scanning" on the receiver or a new code; Android content URIs cannot be reopened, so that platform restarts from zero.

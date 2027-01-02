@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import type { Snapshot } from "../shared";
 import { api, formatBytes } from "../vshare";
+import { useT } from "../i18n";
 
 /** Shown over any page while a sender is waiting for approval. */
 export function OfferDialog({ snapshot }: { snapshot: Snapshot }) {
+  const t = useT();
   const offer = snapshot.offers[0];
   const [now, setNow] = useState(Date.now());
 
@@ -19,13 +21,18 @@ export function OfferDialog({ snapshot }: { snapshot: Snapshot }) {
   return (
     <div className="scrim">
       <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="offer-title">
-        <h2 id="offer-title">Incoming files from {offer.peer}</h2>
+        <h2 id="offer-title">{t("offer.title", { peer: offer.peer })}</h2>
         <div className="muted small">
-          {offer.fileCount} {offer.fileCount === 1 ? "file" : "files"} · {formatBytes(offer.totalBytes)} · auto-declines in {Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, "0")}
+          {t("offer.summary", {
+            count: offer.fileCount,
+            noun: offer.fileCount === 1 ? t("common.file") : t("common.files"),
+            size: formatBytes(offer.totalBytes),
+            time: `${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, "0")}`,
+          })}
         </div>
-        <div className="code" aria-label="Verification code">{offer.verificationCode}</div>
+        <div className="code" aria-label={t("offer.code")}>{offer.verificationCode}</div>
         <p className="small muted" style={{ marginTop: 0 }}>
-          Check that this code matches the code shown on the sending device before you accept.
+          {t("offer.check")}
         </p>
         <ul className="small" style={{ paddingLeft: 18, maxHeight: 120, overflow: "auto" }}>
           {offer.fileNames.slice(0, 20).map((name) => (
@@ -33,9 +40,9 @@ export function OfferDialog({ snapshot }: { snapshot: Snapshot }) {
           ))}
         </ul>
         <div className="row" style={{ marginTop: 16 }}>
-          <button className="btn danger" onClick={() => void api.respondOffer(offer.id, false)}>Decline</button>
+          <button className="btn danger" onClick={() => void api.respondOffer(offer.id, false)}>{t("common.decline")}</button>
           <span className="spacer" />
-          <button className="btn primary" onClick={() => void api.respondOffer(offer.id, true)}>Accept</button>
+          <button className="btn primary" onClick={() => void api.respondOffer(offer.id, true)}>{t("common.accept")}</button>
         </div>
       </div>
     </div>

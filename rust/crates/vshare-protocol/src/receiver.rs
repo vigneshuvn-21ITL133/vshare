@@ -35,6 +35,8 @@ pub enum ReceiveState {
     Done,
     Declined,
     Cancelled,
+    /// The connection dropped mid-transfer. Partial data was kept if the sink supports it.
+    Interrupted,
     Error,
 }
 
@@ -59,10 +61,37 @@ pub struct ReceivedFile {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReceiveResult {
-    Done { files: Vec<ReceivedFile> },
-    Declined { reason: String },
+    Done {
+        files: Vec<ReceivedFile>,
+    },
+    Declined {
+        reason: String,
+    },
     Cancelled,
-    Error { error: String },
+    /// The connection dropped after the offer was accepted. Chunks that already arrived were written
+    /// and the partial file was handed to [`FileSink::suspend`].
+    Interrupted {
+        transfer_id: String,
+        error: String,
+    },
+    Error {
+        error: String,
+    },
+}
+
+/// A file of an interrupted transfer that the app kept, as handed back by
+/// [`ReceiverDelegate::resume`].
+pub enum ResumePlan {
+    /// Finished earlier and saved at `location`. The sender skips it.
+    Done { location: String },
+    Partial {
+        /// Whole chunks already stored, counted from the start.
+        chunks: u64,
+        /// Opened for appending after the stored chunks.
+        sink: Box<dyn FileSink>,
+        /// SHA-256 state after hashing exactly those stored chunks. Feeds the final check.
+        prefix_hash: Sha256,
+    },
 }
 
 /// What the user needs to see when deciding on an offer.
@@ -79,6 +108,14 @@ pub trait ReceiverDelegate: Send + Sync {
     fn authorize(&self, hello: &Hello) -> bool;
     /// Asks the user whether to accept. May take a long time.
     async fn on_offer(&self, offer: &Offer, context: &OfferContext) -> bool;
+    /// Looks up what was kept of an interrupted transfer. Called only for an offer with
+    /// `resume: true`, and only after the user accepted it. Return an entry only for data you can
+    /// vouch for: the offer's file must match what was stored (name, size, hash, chunk size) and the
+    /// sender must be the same device. Files left out start from zero. Anything returned that the
+    /// protocol cannot use is aborted. The default keeps nothing, so every resume restarts from zero.
+    async fn resume(&self, _offer: &Offer, _sender: &DeviceInfo) -> HashMap<String, ResumePlan> {
+        HashMap::new()
+    }
     /// Creates the destination for one file, after the offer was accepted.
     async fn open_sink(&self, meta: &FileMeta, transfer_id: &str) -> io::Result<Box<dyn FileSink>>;
     fn on_state(&self, _state: ReceiveState, _detail: StateDetail) {}
@@ -171,8 +208,10 @@ enum Stop {
     Cancelled,
     /// Our own check failed. The sender is told with CANCEL.
     Failed(String),
-    /// The connection is already gone.
+    /// The peer broke the protocol or sent something unreadable.
     Lost(String),
+    /// The connection is gone.
+    Disconnected(String),
 }
 
 enum Step {
@@ -195,6 +234,14 @@ struct ActiveTransfer {
     received_bytes: u64,
     current: Option<ActiveFile>,
     completed: Vec<ReceivedFile>,
+    /// Partial files carried over from an earlier attempt, by file id. Used when the file is opened.
+    resumed: HashMap<String, ResumedFile>,
+}
+
+struct ResumedFile {
+    chunks: u64,
+    sink: Box<dyn FileSink>,
+    hasher: Sha256,
 }
 
 pub struct Receiver {
@@ -259,9 +306,27 @@ impl Receiver {
         let result = machine.run_loop(frames_rx).await;
 
         self.shared.finished.store(true, Ordering::SeqCst);
-        if !matches!(result, ReceiveResult::Done { .. }) {
-            if let Some(active) = machine.transfer.as_mut().and_then(|t| t.current.take()) {
-                active.sink.abort().await;
+        if let Some(transfer) = machine.transfer.as_mut() {
+            match &result {
+                ReceiveResult::Done { .. } => {}
+                // Keep what arrived so a later resume can continue from it.
+                ReceiveResult::Interrupted { .. } => {
+                    if let Some(active) = transfer.current.take() {
+                        active.sink.suspend(active.expected_index).await;
+                    }
+                    for (_, kept) in transfer.resumed.drain() {
+                        kept.sink.suspend(kept.chunks).await;
+                    }
+                }
+                // Anything else discards the partial file, so stale data is never trusted later.
+                _ => {
+                    if let Some(active) = transfer.current.take() {
+                        active.sink.abort().await;
+                    }
+                    for (_, kept) in transfer.resumed.drain() {
+                        kept.sink.abort().await;
+                    }
+                }
             }
         }
         match &result {
@@ -274,6 +339,9 @@ impl Receiver {
             ReceiveResult::Cancelled => self
                 .shared
                 .emit(ReceiveState::Cancelled, StateDetail::default()),
+            ReceiveResult::Interrupted { error, .. } => self
+                .shared
+                .emit(ReceiveState::Interrupted, StateDetail::error(error)),
             ReceiveResult::Error { error } => self
                 .shared
                 .emit(ReceiveState::Error, StateDetail::error(error)),
@@ -313,11 +381,23 @@ struct Machine {
 
 const CLOSED_EARLY: &str = "connection closed before the transfer finished";
 
+/// A failed write means the connection is gone.
 fn lost(error: crate::error::ProtocolError) -> Stop {
-    Stop::Lost(error.to_string())
+    Stop::Disconnected(error.to_string())
 }
 
 impl Machine {
+    /// A lost connection after the offer was accepted is resumable. Before that it is just an error.
+    fn disconnected(&self, error: String) -> ReceiveResult {
+        match &self.transfer {
+            Some(transfer) => ReceiveResult::Interrupted {
+                transfer_id: transfer.transfer_id.clone(),
+                error,
+            },
+            None => ReceiveResult::Error { error },
+        }
+    }
+
     async fn run_loop(&mut self, mut frames: mpsc::Receiver<ReadEvent>) -> ReceiveResult {
         let hello_deadline = tokio::time::Instant::now() + HELLO_TIMEOUT;
         loop {
@@ -331,11 +411,9 @@ impl Machine {
             };
             let frame = match event {
                 Some(ReadEvent::Frame(frame)) => frame,
-                Some(ReadEvent::Closed(Some(error))) => return ReceiveResult::Error { error },
+                Some(ReadEvent::Closed(Some(error))) => return self.disconnected(error),
                 Some(ReadEvent::Closed(None)) | None => {
-                    return ReceiveResult::Error {
-                        error: CLOSED_EARLY.into(),
-                    }
+                    return self.disconnected(CLOSED_EARLY.into())
                 }
             };
 
@@ -344,6 +422,7 @@ impl Machine {
                 Ok(Step::Finish(result)) => return result,
                 Err(Stop::Cancelled) => return ReceiveResult::Cancelled,
                 Err(Stop::Lost(error)) => return ReceiveResult::Error { error },
+                Err(Stop::Disconnected(error)) => return self.disconnected(error),
                 Err(Stop::Failed(error)) => {
                     if let Some(transfer) = &self.transfer {
                         let reason: String = error.chars().take(200).collect();
@@ -515,7 +594,7 @@ impl Machine {
 
         *self.shared.transfer_id.lock().expect("transfer id lock") =
             Some(offer.transfer_id.clone());
-        self.transfer = Some(ActiveTransfer {
+        let mut transfer = ActiveTransfer {
             transfer_id: offer.transfer_id.clone(),
             files: offer
                 .files
@@ -526,16 +605,97 @@ impl Machine {
             received_bytes: 0,
             current: None,
             completed: Vec::new(),
-        });
+            resumed: HashMap::new(),
+        };
+        let wants_resume = offer.resume == Some(true);
+        let entries = if wants_resume {
+            Some(
+                self.collect_resume(&offer, peer.clone(), &mut transfer)
+                    .await,
+            )
+        } else {
+            None
+        };
+        let all_done = wants_resume && transfer.completed.len() == transfer.files.len();
+        self.transfer = Some(transfer);
         self.outbox
             .control(&ControlMessage::Accept(Accept {
                 transfer_id: offer.transfer_id,
+                resume: entries,
             }))
             .await
             .map_err(lost)?;
         self.shared
             .emit(ReceiveState::Receiving, StateDetail::default());
+        if all_done {
+            let files = self
+                .transfer
+                .as_mut()
+                .map(|t| std::mem::take(&mut t.completed))
+                .unwrap_or_default();
+            return Ok(Step::Finish(ReceiveResult::Done { files }));
+        }
         Ok(Step::Continue)
+    }
+
+    /// Asks the app what it kept of an earlier attempt and keeps only what the protocol can use.
+    /// Anything unusable is aborted, so it restarts from zero.
+    async fn collect_resume(
+        &self,
+        offer: &Offer,
+        sender: DeviceInfo,
+        transfer: &mut ActiveTransfer,
+    ) -> Vec<ResumeEntry> {
+        let plans = self.shared.delegate.resume(offer, &sender).await;
+        let mut entries = Vec::new();
+        for (file_id, plan) in plans {
+            let Some(meta) = transfer.files.get(&file_id).cloned() else {
+                if let ResumePlan::Partial { sink, .. } = plan {
+                    sink.abort().await;
+                }
+                continue;
+            };
+            match plan {
+                ResumePlan::Done { location } => {
+                    transfer.received_bytes += meta.size;
+                    transfer.completed.push(ReceivedFile {
+                        meta: meta.clone(),
+                        location,
+                    });
+                    entries.push(ResumeEntry {
+                        file_id,
+                        chunks: meta.chunk_count,
+                        done: true,
+                    });
+                }
+                ResumePlan::Partial {
+                    chunks,
+                    sink,
+                    prefix_hash,
+                } => {
+                    if chunks == 0 || chunks >= meta.chunk_count {
+                        sink.abort().await;
+                        continue;
+                    }
+                    transfer.received_bytes += (chunks * meta.chunk_size).min(meta.size);
+                    transfer.resumed.insert(
+                        file_id.clone(),
+                        ResumedFile {
+                            chunks,
+                            sink,
+                            hasher: prefix_hash,
+                        },
+                    );
+                    entries.push(ResumeEntry {
+                        file_id,
+                        chunks,
+                        done: false,
+                    });
+                }
+            }
+        }
+        entries.sort_by(|a, b| a.file_id.cmp(&b.file_id));
+        entries
     }
 
     /// Waits for the user's decision while still watching the connection and the local cancel.
@@ -562,8 +722,8 @@ impl Machine {
                         }
                     }
                     Some(ReadEvent::Frame(_)) => return Err(Stop::Failed("unexpected data while waiting for approval".into())),
-                    Some(ReadEvent::Closed(Some(error))) => return Err(Stop::Lost(error)),
-                    Some(ReadEvent::Closed(None)) | None => return Err(Stop::Lost(CLOSED_EARLY.into())),
+                    Some(ReadEvent::Closed(Some(error))) => return Err(Stop::Disconnected(error)),
+                    Some(ReadEvent::Closed(None)) | None => return Err(Stop::Disconnected(CLOSED_EARLY.into())),
                 },
                 accepted = &mut decision => return Ok(accepted),
             }
@@ -576,20 +736,36 @@ impl Machine {
             .as_ref()
             .map(|t| t.transfer_id.clone())
             .unwrap_or_default();
-        let sink = self
-            .shared
-            .delegate
-            .open_sink(meta, &transfer_id)
-            .await
-            .map_err(|e| Stop::Failed(format!("could not create {}: {e}", meta.name)))?;
-        if let Some(transfer) = &mut self.transfer {
-            transfer.current = Some(ActiveFile {
+        let kept = self
+            .transfer
+            .as_mut()
+            .and_then(|t| t.resumed.remove(&meta.id));
+        let active = match kept {
+            Some(kept) => ActiveFile {
                 meta: meta.clone(),
-                sink,
-                hasher: Sha256::new(),
-                expected_index: 0,
-                bytes: 0,
-            });
+                sink: kept.sink,
+                hasher: kept.hasher,
+                expected_index: kept.chunks,
+                bytes: (kept.chunks * meta.chunk_size).min(meta.size),
+            },
+            None => {
+                let sink = self
+                    .shared
+                    .delegate
+                    .open_sink(meta, &transfer_id)
+                    .await
+                    .map_err(|e| Stop::Failed(format!("could not create {}: {e}", meta.name)))?;
+                ActiveFile {
+                    meta: meta.clone(),
+                    sink,
+                    hasher: Sha256::new(),
+                    expected_index: 0,
+                    bytes: 0,
+                }
+            }
+        };
+        if let Some(transfer) = &mut self.transfer {
+            transfer.current = Some(active);
         }
         Ok(())
     }

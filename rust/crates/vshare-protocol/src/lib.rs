@@ -25,7 +25,7 @@ pub use paths::safe_relative_segments;
 pub use qr::{decode_pair_uri, encode_pair_uri, PairInvite};
 pub use receiver::{
     OfferContext, ReceiveProgress, ReceiveResult, ReceiveState, ReceivedFile, Receiver,
-    ReceiverDelegate, ReceiverHandle,
+    ReceiverDelegate, ReceiverHandle, ResumePlan,
 };
 pub use sender::{SendProgress, SendResult, SendState, Sender, SenderHandle, SenderOptions};
 pub use transport::StateDetail;

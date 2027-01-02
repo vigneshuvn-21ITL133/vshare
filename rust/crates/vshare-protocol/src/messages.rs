@@ -54,12 +54,30 @@ pub struct Offer {
     pub transfer_id: String,
     pub files: Vec<FileMeta>,
     pub total_bytes: u64,
+    /// Set when this offer continues an interrupted transfer. `transfer_id` is then the id of the
+    /// interrupted transfer. The receiver still asks its user for approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<bool>,
+}
+
+/// What the receiver already holds of one file of a resumed transfer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResumeEntry {
+    pub file_id: String,
+    /// Chunks already stored, counted from chunk 0 with no gaps.
+    pub chunks: u64,
+    /// The file was finished earlier. The sender skips it entirely.
+    pub done: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Accept {
     pub transfer_id: String,
+    /// Present only in reply to an offer with `resume: true`. Files not listed start from zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<Vec<ResumeEntry>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -239,7 +257,20 @@ impl ControlMessage {
                 }
                 offer.files.iter().try_for_each(FileMeta::validate)
             }
-            ControlMessage::Accept(accept) => check_transfer_id(&accept.transfer_id),
+            ControlMessage::Accept(accept) => {
+                check_transfer_id(&accept.transfer_id)?;
+                if let Some(entries) = &accept.resume {
+                    if entries.len() > MAX_FILES_PER_OFFER {
+                        return invalid("resume list is longer than 10000 entries");
+                    }
+                    for entry in entries {
+                        if !within(&entry.file_id, 1, 64) {
+                            return invalid("resume fileId must be 1 to 64 characters");
+                        }
+                    }
+                }
+                Ok(())
+            }
             ControlMessage::Reject(reject) => {
                 if let Some(id) = &reject.transfer_id {
                     check_transfer_id(id)?;
@@ -380,12 +411,14 @@ mod tests {
             transfer_id: "0123456789abcdef".into(),
             files: vec![meta("a.txt")],
             total_bytes: 1,
+            resume: None,
         });
         assert!(ok.validate().is_ok());
         let empty = ControlMessage::Offer(Offer {
             transfer_id: "0123456789abcdef".into(),
             files: vec![],
             total_bytes: 0,
+            resume: None,
         });
         assert!(empty.validate().is_err());
         let uppercase_hash = FileMeta {

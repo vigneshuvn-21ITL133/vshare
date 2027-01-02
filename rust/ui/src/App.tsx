@@ -10,6 +10,7 @@ import { TransfersPage } from "./pages/Transfers";
 import { HistoryPage } from "./pages/History";
 import { SettingsPage } from "./pages/Settings";
 import { useToast, ToastHost } from "./components/Toast";
+import { I18nProvider } from "./i18n";
 
 export function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
@@ -38,13 +39,17 @@ export function App() {
     return () => media.removeEventListener("change", apply);
   }, [snapshot?.settings.theme]);
 
+  useEffect(() => {
+    document.documentElement.lang = snapshot?.settings.language ?? "en";
+  }, [snapshot?.settings.language]);
+
   const activeCount = snapshot?.transfers.length ?? 0;
   const pages = useMemo(
     () => ({
       home: () => <Home snapshot={snapshot!} go={setPage} />,
       send: () => <SendPage snapshot={snapshot!} notify={toast.show} go={setPage} />,
       receive: () => <ReceivePage snapshot={snapshot!} notify={toast.show} />,
-      transfers: () => <TransfersPage snapshot={snapshot!} />,
+      transfers: () => <TransfersPage snapshot={snapshot!} notify={toast.show} />,
       history: () => <HistoryPage snapshot={snapshot!} notify={toast.show} />,
       settings: () => <SettingsPage snapshot={snapshot!} notify={toast.show} />,
     }),
@@ -56,6 +61,7 @@ export function App() {
   }
 
   return (
+    <I18nProvider language={snapshot.settings.language ?? "en"}>
     <div className="app">
       <Sidebar
         active={page}
@@ -68,5 +74,6 @@ export function App() {
       <OfferDialog snapshot={snapshot} />
       <ToastHost message={toast.message} />
     </div>
+    </I18nProvider>
   );
 }

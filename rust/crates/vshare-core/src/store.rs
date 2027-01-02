@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use vshare_protocol::{random_hex, DEFAULT_PORT};
 
-use crate::model::{HistoryEntry, Settings, SettingsPatch, ThemeMode};
+use crate::model::{HistoryEntry, Language, Settings, SettingsPatch, ThemeMode};
 
 pub const HISTORY_LIMIT: usize = 500;
 const SAVE_DELAY: Duration = Duration::from_millis(300);
@@ -47,6 +47,7 @@ impl Settings {
             port: DEFAULT_PORT,
             download_dir: download_dir.to_owned(),
             theme: ThemeMode::System,
+            language: Language::En,
             allow_manual_connections: true,
         }
     }
@@ -60,6 +61,14 @@ pub struct Store {
 
 impl Store {
     /// Opens the store at `file`, creating its folder. A corrupt file is moved aside and replaced.
+    /// The folder that holds the store file. Other app data, such as partial-file records, goes here.
+    pub fn data_dir(&self) -> PathBuf {
+        self.file
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default()
+    }
+
     pub fn open(file: impl Into<PathBuf>, defaults: Settings) -> Arc<Self> {
         let file = file.into();
         if let Some(dir) = file.parent() {
@@ -101,6 +110,9 @@ impl Store {
             }
             if let Some(theme) = patch.theme {
                 s.theme = theme;
+            }
+            if let Some(language) = patch.language {
+                s.language = language;
             }
             if let Some(allow) = patch.allow_manual_connections {
                 s.allow_manual_connections = allow;
@@ -279,6 +291,21 @@ mod tests {
         assert_eq!(store.settings().device_id, "abc");
         assert_eq!(store.settings().theme, ThemeMode::Dark);
         assert!(store.settings().allow_manual_connections); // missing field falls back to the default
+        assert_eq!(store.settings().language, Language::En); // so does the language
         assert_eq!(store.history().len(), 1);
+    }
+
+    #[test]
+    fn language_is_saved_and_reloaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.json");
+        let store = Store::open(&path, Settings::defaults("PC", "/d"));
+        store.update_settings(SettingsPatch {
+            language: Some(Language::Ta),
+            ..SettingsPatch::default()
+        });
+        drop(store);
+        let again = Store::open(&path, Settings::defaults("PC", "/d"));
+        assert_eq!(again.settings().language, Language::Ta);
     }
 }
