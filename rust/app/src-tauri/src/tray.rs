@@ -7,10 +7,16 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Window, WindowEvent};
 
-use crate::AppState;
+use crate::{strings, AppState};
 
 /// Keeps the "Start/Stop receiving" item so its label can follow the listener state.
-struct ToggleItem(Mutex<MenuItem<tauri::Wry>>);
+struct TrayItems {
+    show: MenuItem<tauri::Wry>,
+    toggle: MenuItem<tauri::Wry>,
+    quit: MenuItem<tauri::Wry>,
+}
+
+struct ToggleItem(Mutex<TrayItems>);
 
 pub fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -21,12 +27,30 @@ pub fn show_main_window(app: &AppHandle) {
 }
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
-    let show = MenuItem::with_id(app, "show", "Show V_share", true, None::<&str>)?;
-    let toggle = MenuItem::with_id(app, "toggle", "Stop receiving", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit V_share", true, None::<&str>)?;
+    let show = MenuItem::with_id(
+        app,
+        "show",
+        strings::t("native.trayShow", &[]),
+        true,
+        None::<&str>,
+    )?;
+    let toggle = MenuItem::with_id(
+        app,
+        "toggle",
+        strings::t("native.trayStop", &[]),
+        true,
+        None::<&str>,
+    )?;
+    let quit = MenuItem::with_id(
+        app,
+        "quit",
+        strings::t("native.trayQuit", &[]),
+        true,
+        None::<&str>,
+    )?;
     let separator = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&show, &toggle, &separator, &quit])?;
-    app.manage(ToggleItem(Mutex::new(toggle)));
+    app.manage(ToggleItem(Mutex::new(TrayItems { show, toggle, quit })));
 
     let mut builder = TrayIconBuilder::new()
         .tooltip("V_share")
@@ -72,12 +96,17 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
 /// Keeps the menu label in step with the listener.
 pub fn refresh(app: &AppHandle, listening: bool) {
     if let Some(item) = app.try_state::<ToggleItem>() {
-        if let Ok(item) = item.0.lock() {
-            let _ = item.set_text(if listening {
-                "Stop receiving"
-            } else {
-                "Start receiving"
-            });
+        if let Ok(items) = item.0.lock() {
+            let _ = items.show.set_text(strings::t("native.trayShow", &[]));
+            let _ = items.quit.set_text(strings::t("native.trayQuit", &[]));
+            let _ = items.toggle.set_text(strings::t(
+                if listening {
+                    "native.trayStop"
+                } else {
+                    "native.trayStart"
+                },
+                &[],
+            ));
         }
     }
 }

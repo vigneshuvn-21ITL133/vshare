@@ -23,12 +23,12 @@ async fn pick(app: AppHandle, folder: bool) -> CmdResult<Vec<PickedFile>> {
         let dialog = app.dialog().file();
         if folder {
             dialog
-                .set_title("Choose a folder to send")
+                .set_title(crate::strings::t("native.pickFolder", &[]))
                 .blocking_pick_folder()
                 .map(|p| vec![p])
         } else {
             dialog
-                .set_title("Choose files to send")
+                .set_title(crate::strings::t("native.pickFiles", &[]))
                 .blocking_pick_files()
         }
     })
@@ -134,7 +134,7 @@ pub async fn choose_download_dir(
     let chosen = tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
             .file()
-            .set_title("Choose the download folder")
+            .set_title(crate::strings::t("native.pickDownload", &[]))
             .blocking_pick_folder()
     })
     .await

@@ -9,6 +9,8 @@ use tauri_plugin_notification::NotificationExt;
 use vshare_core::{HubEvent, OpenedSink, PickedFile, Platform};
 use vshare_protocol::{DevicePlatform, FileSource};
 
+use crate::strings;
+
 pub struct AppPlatform<P: Platform> {
     app: AppHandle,
     inner: P,
@@ -35,19 +37,12 @@ impl<P: Platform> Platform for AppPlatform<P> {
     }
 
     fn notify(&self, event: HubEvent) {
-        let count = |n: usize| {
-            if n == 1 {
-                "1 file".to_owned()
-            } else {
-                format!("{n} files")
-            }
-        };
         let (title, body) = match event {
             HubEvent::Offer { peer, file_count } => (
-                "Incoming files".to_owned(),
-                format!(
-                    "{peer} wants to send {}. Open V_share to approve.",
-                    count(file_count)
+                strings::t("native.incomingTitle", &[]),
+                strings::t(
+                    "native.incomingBody",
+                    &[("peer", &peer), ("files", &strings::files(file_count))],
                 ),
             ),
             HubEvent::Done {
@@ -55,11 +50,21 @@ impl<P: Platform> Platform for AppPlatform<P> {
                 peer,
                 file_count,
             } => (
-                if send { "Files sent" } else { "Files received" }.to_owned(),
-                format!(
-                    "{} {} {peer}",
-                    count(file_count),
-                    if send { "to" } else { "from" }
+                strings::t(
+                    if send {
+                        "native.sentTitle"
+                    } else {
+                        "native.receivedTitle"
+                    },
+                    &[],
+                ),
+                strings::t(
+                    if send {
+                        "native.sentBody"
+                    } else {
+                        "native.receivedBody"
+                    },
+                    &[("peer", &peer), ("files", &strings::files(file_count))],
                 ),
             ),
         };

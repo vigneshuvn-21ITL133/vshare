@@ -2,6 +2,7 @@
 
 mod commands;
 mod notify;
+mod strings;
 #[cfg(desktop)]
 mod tray;
 
@@ -52,6 +53,7 @@ fn build_hub(app: &AppHandle) -> Result<Hub, Box<dyn std::error::Error>> {
 
     let handle = app.clone();
     let on_change = Arc::new(move |snapshot: vshare_core::Snapshot| {
+        strings::set_language(snapshot.settings.language);
         let _ = handle.emit("snapshot", &snapshot);
         #[cfg(desktop)]
         tray::refresh(&handle, snapshot.listen.listening);
