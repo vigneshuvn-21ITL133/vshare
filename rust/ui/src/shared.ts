@@ -3,7 +3,8 @@
 
 export type ThemeMode = "system" | "light" | "dark";
 
-export type Language = "en" | "ta";
+import type { Language } from "./languages";
+export type { Language };
 
 export interface Settings {
   deviceId: string;
