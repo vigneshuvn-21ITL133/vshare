@@ -94,6 +94,16 @@ export interface BluetoothInfo {
   error: string | null;
 }
 
+/** An outgoing transfer that lost its connection and can continue where it stopped. */
+export interface ResumableView {
+  id: string;
+  peer: string;
+  fileNames: string[];
+  fileCount: number;
+  totalBytes: number;
+  interruptedAt: number;
+}
+
 export interface Snapshot {
   settings: Settings;
   listen: ListenInfo;
@@ -102,6 +112,8 @@ export interface Snapshot {
   history: HistoryEntry[];
   offers: PendingOffer[];
   bluetooth: BluetoothInfo;
+  /** Not sent by the Electron app. */
+  resumable?: ResumableView[];
 }
 
 /** `name` is the path the receiver sees. For folder contents it includes the folder: "Trip/day1/a.txt". */
@@ -128,6 +140,8 @@ export interface VShareApi {
   refreshPairCode(): Promise<void>;
   respondOffer(offerId: string, accept: boolean): Promise<void>;
   sendFiles(target: string, files: PickedFile[]): Promise<SendOutcome>;
+  /** Continue an interrupted send. Pass a fresh `target` if the old pair code has expired. */
+  resumeSend?(id: string, target?: string): Promise<SendOutcome>;
   transferAction(id: string, action: TransferAction): Promise<void>;
   updateSettings(patch: Partial<Settings>): Promise<Settings>;
   chooseDownloadDir(): Promise<string | null>;

@@ -61,6 +61,14 @@ pub struct Store {
 
 impl Store {
     /// Opens the store at `file`, creating its folder. A corrupt file is moved aside and replaced.
+    /// The folder that holds the store file. Other app data, such as partial-file records, goes here.
+    pub fn data_dir(&self) -> PathBuf {
+        self.file
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default()
+    }
+
     pub fn open(file: impl Into<PathBuf>, defaults: Settings) -> Arc<Self> {
         let file = file.into();
         if let Some(dir) = file.parent() {

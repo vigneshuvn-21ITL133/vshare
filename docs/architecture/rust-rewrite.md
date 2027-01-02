@@ -128,7 +128,7 @@ Verified here (Linux, no Windows or Android device):
 | Item | State | Evidence |
 |---|---|---|
 | Resume interrupted transfers, Rust side | Done in the protocol crate | `tests/resume.rs`: resume skips stored chunks, restart from zero, old peer, tampered prefix fails the hash, other device cannot continue, all-done ends at once |
-| Resume: persistent partial files and app restart | **Not done.** The hub maps an interrupted transfer to the error state; nothing is kept on disk yet | |
+| Resume: partial files kept on disk, Resume button in the desktop UI | Done. The receiver keeps the incomplete file plus a record, checks it against the new offer, re-hashes it, and expires it after 7 days. The sender offers Resume on the Transfers page (held in memory, lost on restart) | `crates/vshare-core/tests/hub_resume.rs` (3 tests over real TCP with a cut connection), `partial.rs` tests |
 | Sender progress accounting | Already O(1) per chunk (total computed once, offsets kept incrementally) | `sender.rs` |
 | Bounded chunks in flight | `SenderOptions::window`, clamped to 1..=32 | `any_window_size_delivers_the_same_bytes` |
 | Multi-file transfers | Done in the protocol | `delivers_multiple_files_including_empty_and_multi_chunk` |

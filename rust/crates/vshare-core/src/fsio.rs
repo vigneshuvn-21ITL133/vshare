@@ -279,6 +279,23 @@ impl FileSink for FsSink {
         drop(self.file);
         let _ = fs::remove_file(&self.path).await;
     }
+
+    /// Keeps what was written. The app records how much of it is safe to reuse.
+    async fn suspend(self: Box<Self>, _chunks: u64) {
+        let mut file = self.file;
+        let _ = file.flush().await;
+        let _ = file.sync_all().await;
+    }
+}
+
+/// Reopens an incomplete file to continue after its first `keep` bytes. Anything after that point
+/// (a half-written chunk) is cut off.
+pub async fn open_partial_in(path: &str, keep: u64) -> io::Result<Box<dyn FileSink>> {
+    let path = PathBuf::from(path);
+    let mut file = OpenOptions::new().write(true).open(&path).await?;
+    file.set_len(keep).await?;
+    file.seek(io::SeekFrom::Start(keep)).await?;
+    Ok(Box::new(FsSink { file, path }))
 }
 
 #[cfg(test)]

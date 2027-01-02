@@ -118,6 +118,7 @@ pub fn run() {
             commands::respond_offer,
             commands::send_files,
             commands::transfer_action,
+            commands::resume_send,
             commands::update_settings,
             commands::choose_download_dir,
             commands::open_path,

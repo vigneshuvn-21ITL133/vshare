@@ -49,7 +49,7 @@ export function App() {
       home: () => <Home snapshot={snapshot!} go={setPage} />,
       send: () => <SendPage snapshot={snapshot!} notify={toast.show} go={setPage} />,
       receive: () => <ReceivePage snapshot={snapshot!} notify={toast.show} />,
-      transfers: () => <TransfersPage snapshot={snapshot!} />,
+      transfers: () => <TransfersPage snapshot={snapshot!} notify={toast.show} />,
       history: () => <HistoryPage snapshot={snapshot!} notify={toast.show} />,
       settings: () => <SettingsPage snapshot={snapshot!} notify={toast.show} />,
     }),

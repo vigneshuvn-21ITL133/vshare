@@ -182,6 +182,22 @@ pub struct Snapshot {
     pub history: Vec<HistoryEntry>,
     pub offers: Vec<PendingOffer>,
     pub bluetooth: BluetoothInfo,
+    /// Outgoing transfers that lost their connection after the receiver accepted them.
+    #[serde(default)]
+    pub resumable: Vec<ResumableView>,
+}
+
+/// A send that can continue where it stopped. Only held in memory: after a restart the user sends
+/// again, and the receiver still keeps what it already has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResumableView {
+    pub id: String,
+    pub peer: String,
+    pub file_names: Vec<String>,
+    pub file_count: usize,
+    pub total_bytes: u64,
+    pub interrupted_at: u64,
 }
 
 /// `name` is the path the receiver sees. For folder contents it includes the folder: `Trip/day1/a.txt`.

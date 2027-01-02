@@ -8,7 +8,7 @@ import { formatSpeed, useThroughput } from "../throughput";
 
 type Tab = "active" | "completed" | "failed";
 
-export function TransfersPage({ snapshot }: { snapshot: Snapshot }) {
+export function TransfersPage({ snapshot, notify }: { snapshot: Snapshot; notify: (text: string) => void }) {
   const t = useT();
   const [tab, setTab] = useState<Tab>("active");
   const { samples, current, peak } = useThroughput(snapshot);
@@ -36,6 +36,31 @@ export function TransfersPage({ snapshot }: { snapshot: Snapshot }) {
         </div>
         <SpeedGraph samples={samples} label={t("transfers.graphLabel")} />
       </div>
+
+      {(snapshot.resumable ?? []).length > 0 && (
+        <div className="card" style={{ marginTop: 18, borderColor: "var(--warn)" }}>
+          <h3 style={{ marginTop: 0 }}>{t("transfers.interrupted")}</h3>
+          <p className="small muted" style={{ marginTop: 0 }}>{t("transfers.interruptedHint")}</p>
+          {(snapshot.resumable ?? []).map((item) => (
+            <div className="list-row" key={item.id}>
+              <div className="file-icon"><Icon name="send" size={16} /></div>
+              <div className="file-meta">
+                <strong>{item.fileCount === 1 ? item.fileNames[0] : `${item.fileCount} ${t("common.files")}`}</strong>
+                <span>{t("transfers.to")} {item.peer} · {formatBytes(item.totalBytes)}</span>
+              </div>
+              <button
+                className="btn primary small"
+                onClick={async () => {
+                  const result = await api.resumeSend?.(item.id);
+                  if (result && !result.ok) notify(`${t("transfers.resumeFailed")} (${result.error})`);
+                }}
+              >
+                {t("common.resume")}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="segmented" style={{ margin: "18px 0" }} role="tablist">
         {(["active", "completed", "failed"] as Tab[]).map((value) => (

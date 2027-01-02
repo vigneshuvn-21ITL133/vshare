@@ -1,7 +1,9 @@
 //! The transfer hub. Owns the TCP listener, the Bluetooth provider, the pairing token, active
 //! transfers and incoming offers, and connects the protocol crate to the UI and the disk.
 
+use std::collections::HashMap;
 use std::io;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -14,12 +16,14 @@ use tokio_util::sync::CancellationToken;
 use vshare_protocol::{
     encode_pair_uri, random_hex, safe_relative_segments, DeviceInfo, FileMeta, FileSink,
     FileSource, Hello, Offer, OfferContext, PairInvite, ReceiveProgress, ReceiveResult,
-    ReceiveState, Receiver, ReceiverDelegate, ReceiverHandle, SendProgress, SendResult, SendState,
-    Sender, SenderHandle, SenderOptions, StateDetail, MAX_FILES_PER_OFFER, PAIR_TOKEN_TTL,
+    ReceiveState, Receiver, ReceiverDelegate, ReceiverHandle, ResumePlan, SendProgress, SendResult,
+    SendState, Sender, SenderHandle, SenderOptions, StateDetail, MAX_FILES_PER_OFFER,
+    PAIR_TOKEN_TTL,
 };
 
 use crate::model::*;
 use crate::network::{local_addresses, primary_address};
+use crate::partial::{hash_prefix, PartialDir, PartialRecord, PARTIAL_TTL_MS};
 use crate::platform::{BluetoothProvider, BtStream, HubEvent, Platform};
 use crate::store::{new_id, now_ms, Store};
 use crate::target::parse_target;
@@ -72,6 +76,15 @@ struct State {
     progress_timer_set: bool,
     bt_accepting: bool,
     bt_error: Option<String>,
+    resumable: Vec<ResumableSend>,
+}
+
+/// What it takes to continue an interrupted send.
+struct ResumableSend {
+    view: ResumableView,
+    target: String,
+    items: Vec<PickedFile>,
+    transfer_id: String,
 }
 
 struct Inner {
@@ -79,6 +92,7 @@ struct Inner {
     platform: Arc<dyn Platform>,
     bluetooth: Option<Arc<dyn BluetoothProvider>>,
     on_change: Arc<dyn Fn(Snapshot) + Send + Sync>,
+    partials: PartialDir,
     state: Mutex<State>,
 }
 
@@ -95,12 +109,15 @@ impl Hub {
         bluetooth: Option<Arc<dyn BluetoothProvider>>,
         on_change: Arc<dyn Fn(Snapshot) + Send + Sync>,
     ) -> Self {
+        let partials = PartialDir::new(store.data_dir().join("partials"));
+        partials.sweep(now_ms());
         Self {
             inner: Arc::new(Inner {
                 store,
                 platform,
                 bluetooth,
                 on_change,
+                partials,
                 state: Mutex::new(State::default()),
             }),
         }
@@ -301,6 +318,8 @@ impl Hub {
             hub: self.clone(),
             id: id.clone(),
             via_bluetooth,
+            sender_id: Mutex::new(String::new()),
+            transfer_id: Mutex::new(String::new()),
         });
         let receiver = Receiver::new(self.device(), delegate);
         self.set_control(&id, Control::Receive(receiver.handle()));
@@ -389,6 +408,15 @@ impl Hub {
     // ---------- sending ----------
 
     pub async fn send_files(&self, target: &str, items: Vec<PickedFile>) -> Outcome {
+        self.send_files_inner(target, items, None).await
+    }
+
+    async fn send_files_inner(
+        &self,
+        target: &str,
+        items: Vec<PickedFile>,
+        resume_transfer_id: Option<String>,
+    ) -> Outcome {
         let parsed = match parse_target(target) {
             Ok(parsed) => parsed,
             Err(error) => return Outcome::Err(error),
@@ -414,8 +442,50 @@ impl Hub {
             }
         };
         let _ = stream.set_nodelay(true);
-        self.start_outgoing(BtOrTcp::Tcp(stream), address, files, parsed.token);
+        let again = Again {
+            target: target.to_owned(),
+            items,
+            transfer_id: resume_transfer_id,
+        };
+        self.start_outgoing(
+            BtOrTcp::Tcp(stream),
+            address,
+            files,
+            parsed.token,
+            Some(again),
+        );
         Outcome::Ok
+    }
+
+    /// Continues a send that lost its connection after the receiver accepted it. Pass `target` to
+    /// use a fresh pair link or address, for example when the old pair code has expired.
+    pub async fn resume_send(&self, id: &str, target: Option<String>) -> Outcome {
+        let Some(entry) = ({
+            let mut state = self.state();
+            state
+                .resumable
+                .iter()
+                .position(|r| r.view.id == id)
+                .map(|index| state.resumable.remove(index))
+        }) else {
+            return Outcome::Err("That transfer can no longer be resumed.".into());
+        };
+        let target = target
+            .filter(|given| !given.trim().is_empty())
+            .unwrap_or_else(|| entry.target.clone());
+        let outcome = self
+            .send_files_inner(
+                &target,
+                entry.items.clone(),
+                Some(entry.transfer_id.clone()),
+            )
+            .await;
+        if let Outcome::Err(_) = outcome {
+            // Could not even connect: keep it so the user can try again.
+            self.state().resumable.push(entry);
+        }
+        self.emit_now();
+        outcome
     }
 
     async fn prepare_files(
@@ -456,6 +526,7 @@ impl Hub {
         peer: String,
         files: Vec<Arc<dyn FileSource>>,
         pair_token: Option<String>,
+        again: Option<Again>,
     ) {
         let id = new_id();
         let names: Vec<String> = files.iter().map(|f| f.name().to_owned()).collect();
@@ -469,6 +540,7 @@ impl Hub {
 
         let mut options = SenderOptions::new(self.device(), files);
         options.pair_token = pair_token;
+        options.resume_transfer_id = again.as_ref().and_then(|a| a.transfer_id.clone());
         let hub = self.clone();
         let state_id = id.clone();
         options.on_state = Some(Arc::new(move |state: SendState, detail: StateDetail| {
@@ -525,7 +597,36 @@ impl Hub {
                     hub.record_failure(&id, HistoryStatus::Cancelled, None);
                     hub.finish(&id, TransferState::Cancelled, None);
                 }
-                SendResult::Error { error } | SendResult::Interrupted { error, .. } => {
+                SendResult::Interrupted { transfer_id, error } => {
+                    if let Some(again) = again {
+                        let view = hub
+                            .with_live(&id, |live| ResumableView {
+                                id: new_id(),
+                                peer: live.view.peer.clone(),
+                                file_names: live.view.file_names.clone(),
+                                file_count: live.view.file_count,
+                                total_bytes: live.view.total_bytes,
+                                interrupted_at: now_ms(),
+                            })
+                            .unwrap_or_else(|| ResumableView {
+                                id: new_id(),
+                                peer: String::new(),
+                                file_names: Vec::new(),
+                                file_count: 0,
+                                total_bytes: 0,
+                                interrupted_at: now_ms(),
+                            });
+                        hub.state().resumable.push(ResumableSend {
+                            view,
+                            target: again.target,
+                            items: again.items,
+                            transfer_id,
+                        });
+                    }
+                    hub.record_failure(&id, HistoryStatus::Error, Some(&error));
+                    hub.finish(&id, TransferState::Error, Some(error));
+                }
+                SendResult::Error { error } => {
                     hub.record_failure(&id, HistoryStatus::Error, Some(&error));
                     hub.finish(&id, TransferState::Error, Some(error));
                 }
@@ -644,7 +745,7 @@ impl Hub {
         };
         match provider.connect(address).await {
             Ok(stream) => {
-                self.start_outgoing(BtOrTcp::Bt(stream), address.to_owned(), files, None);
+                self.start_outgoing(BtOrTcp::Bt(stream), address.to_owned(), files, None, None);
                 Outcome::Ok
             }
             Err(error) => Outcome::Err(format!(
@@ -675,6 +776,7 @@ impl Hub {
                 accepting: state.bt_accepting,
                 error: state.bt_error.clone(),
             },
+            resumable: state.resumable.iter().map(|r| r.view.clone()).collect(),
         }
     }
 
@@ -824,6 +926,13 @@ impl Hub {
     }
 }
 
+/// What a send needs to be continued later.
+struct Again {
+    target: String,
+    items: Vec<PickedFile>,
+    transfer_id: Option<String>,
+}
+
 enum BtOrTcp {
     Tcp(TcpStream),
     Bt(BtStream),
@@ -849,6 +958,133 @@ struct HubDelegate {
     hub: Hub,
     id: String,
     via_bluetooth: bool,
+    /// Filled in when the offer arrives; used to label partial files on disk.
+    sender_id: Mutex<String>,
+    transfer_id: Mutex<String>,
+}
+
+/// Wraps a file sink so an interrupted receive leaves a record the next attempt can trust.
+struct RecordingSink {
+    inner: Box<dyn FileSink>,
+    partials: PartialDir,
+    record: PartialRecord,
+}
+
+#[async_trait]
+impl FileSink for RecordingSink {
+    async fn write(&mut self, data: &[u8]) -> io::Result<()> {
+        self.inner.write(data).await
+    }
+
+    async fn finish(self: Box<Self>) -> io::Result<String> {
+        self.inner.finish().await
+    }
+
+    async fn abort(self: Box<Self>) {
+        self.inner.abort().await;
+        self.partials
+            .remove(&self.record.transfer_id, &self.record.file_id);
+    }
+
+    async fn suspend(self: Box<Self>, chunks: u64) {
+        if chunks == 0 {
+            // Nothing safe to reuse: drop the file instead of leaving junk behind.
+            return self.inner.abort().await;
+        }
+        self.inner.suspend(chunks).await;
+        let mut record = self.record;
+        record.chunks = chunks;
+        record.bytes = tokio::fs::metadata(&record.path)
+            .await
+            .map(|info| info.len())
+            .unwrap_or(0);
+        record.updated_at = now_ms();
+        let partials = self.partials;
+        let _ = tokio::task::spawn_blocking(move || partials.save(&record)).await;
+    }
+}
+
+impl HubDelegate {
+    fn recording(
+        &self,
+        meta: &FileMeta,
+        transfer_id: &str,
+        sink: Box<dyn FileSink>,
+        path: String,
+    ) -> Box<dyn FileSink> {
+        Box::new(RecordingSink {
+            inner: sink,
+            partials: self.hub.inner.partials.clone(),
+            record: PartialRecord {
+                transfer_id: transfer_id.to_owned(),
+                file_id: meta.id.clone(),
+                sender_id: self.sender_id.lock().expect("sender id lock").clone(),
+                name: meta.name.clone(),
+                size: meta.size,
+                sha256: meta.sha256.clone(),
+                chunk_size: meta.chunk_size,
+                chunks: 0,
+                bytes: 0,
+                path,
+                done: false,
+                updated_at: 0,
+            },
+        })
+    }
+
+    /// Decides what, if anything, of an earlier attempt can be reused for `file`. Everything in the
+    /// record is checked against the new offer, and the bytes on disk are hashed again.
+    async fn plan_for(
+        &self,
+        offer: &Offer,
+        sender: &DeviceInfo,
+        file: &FileMeta,
+        download_dir: &str,
+    ) -> Option<ResumePlan> {
+        let partials = &self.hub.inner.partials;
+        let record = partials.load(&offer.transfer_id, &file.id)?;
+        let same = record.sender_id == sender.id
+            && record.name == file.name
+            && record.size == file.size
+            && record.sha256 == file.sha256
+            && record.chunk_size == file.chunk_size;
+        let fresh = now_ms().saturating_sub(record.updated_at) < PARTIAL_TTL_MS;
+        if !same || !fresh {
+            return None;
+        }
+        let path = Path::new(&record.path);
+        if !path.starts_with(download_dir) {
+            return None;
+        }
+        let length = tokio::fs::metadata(path).await.ok()?.len();
+        if record.done {
+            return (length == file.size).then(|| ResumePlan::Done {
+                location: record.path.clone(),
+            });
+        }
+        if record.chunks == 0 || record.chunks >= file.chunk_count {
+            return None;
+        }
+        let keep = record.chunks * file.chunk_size;
+        if length < keep {
+            return None;
+        }
+        let prefix_hash = hash_prefix(path, keep).await.ok()?;
+        let sink = self
+            .hub
+            .inner
+            .platform
+            .open_partial(&record.path, keep)
+            .await
+            .ok()?;
+        self.hub
+            .with_live(&self.id, |live| live.locations.push(record.path.clone()));
+        Some(ResumePlan::Partial {
+            chunks: record.chunks,
+            sink: self.recording(file, &offer.transfer_id, sink, record.path.clone()),
+            prefix_hash,
+        })
+    }
 }
 
 #[async_trait]
@@ -858,6 +1094,8 @@ impl ReceiverDelegate for HubDelegate {
     }
 
     async fn on_offer(&self, offer: &Offer, context: &OfferContext) -> bool {
+        *self.sender_id.lock().expect("sender id lock") = context.sender.id.clone();
+        *self.transfer_id.lock().expect("transfer id lock") = offer.transfer_id.clone();
         self.hub
             .ask_user(
                 &self.id,
@@ -868,16 +1106,24 @@ impl ReceiverDelegate for HubDelegate {
             .await
     }
 
-    async fn open_sink(
-        &self,
-        meta: &FileMeta,
-        _transfer_id: &str,
-    ) -> io::Result<Box<dyn FileSink>> {
+    async fn open_sink(&self, meta: &FileMeta, transfer_id: &str) -> io::Result<Box<dyn FileSink>> {
         let dir = self.hub.inner.store.settings().download_dir;
         let opened = self.hub.inner.platform.open_sink(&dir, &meta.name).await?;
-        self.hub
-            .with_live(&self.id, |live| live.locations.push(opened.location));
-        Ok(opened.sink)
+        self.hub.with_live(&self.id, |live| {
+            live.locations.push(opened.location.clone())
+        });
+        Ok(self.recording(meta, transfer_id, opened.sink, opened.location))
+    }
+
+    async fn resume(&self, offer: &Offer, sender: &DeviceInfo) -> HashMap<String, ResumePlan> {
+        let mut plans = HashMap::new();
+        let dir = self.hub.inner.store.settings().download_dir;
+        for file in &offer.files {
+            if let Some(plan) = self.plan_for(offer, sender, file, &dir).await {
+                plans.insert(file.id.clone(), plan);
+            }
+        }
+        plans
     }
 
     fn on_state(&self, state: ReceiveState, detail: StateDetail) {
@@ -912,6 +1158,25 @@ impl ReceiverDelegate for HubDelegate {
     }
 
     fn on_file_complete(&self, meta: &FileMeta, location: &str) {
+        let transfer_id = self.transfer_id.lock().expect("transfer id lock").clone();
+        let sender_id = self.sender_id.lock().expect("sender id lock").clone();
+        if !transfer_id.is_empty() {
+            // Lets a later resume of the same transfer skip this file.
+            let _ = self.hub.inner.partials.save(&PartialRecord {
+                transfer_id,
+                file_id: meta.id.clone(),
+                sender_id,
+                name: meta.name.clone(),
+                size: meta.size,
+                sha256: meta.sha256.clone(),
+                chunk_size: meta.chunk_size,
+                chunks: meta.chunk_count,
+                bytes: meta.size,
+                path: location.to_owned(),
+                done: true,
+                updated_at: now_ms(),
+            });
+        }
         let peer = self
             .hub
             .with_live(&self.id, |live| live.view.peer.clone())

@@ -52,6 +52,7 @@ export function createTauriApi(): VShareApi {
     respondOffer: (offerId, accept) => invoke("respond_offer", { offerId, accept }),
     sendFiles: (target, files) => invoke("send_files", { target, files }),
     transferAction: (id, action) => invoke("transfer_action", { id, action }),
+    resumeSend: (id, target) => invoke("resume_send", { id, target: target ?? null }),
     updateSettings: (patch) => invoke("update_settings", { patch }),
     chooseDownloadDir: () => invoke("choose_download_dir"),
     openPath: (path) => invoke("open_path", { path }),

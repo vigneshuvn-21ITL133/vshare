@@ -4,6 +4,7 @@ pub mod fsio;
 pub mod hub;
 pub mod model;
 pub mod network;
+pub mod partial;
 pub mod platform;
 pub mod store;
 pub mod target;

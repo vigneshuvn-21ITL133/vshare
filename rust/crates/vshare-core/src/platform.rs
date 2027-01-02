@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use tokio::io::{AsyncRead, AsyncWrite};
 use vshare_protocol::{DevicePlatform, FileSink, FileSource};
 
-use crate::fsio::{open_sink_in, FsSource};
+use crate::fsio::{open_partial_in, open_sink_in, FsSource};
 use crate::model::{BluetoothDeviceInfo, PickedFile};
 
 /// Things the user should hear about even when the window is hidden.
@@ -36,6 +36,14 @@ pub trait Platform: Send + Sync {
     fn device_platform(&self) -> DevicePlatform;
     async fn open_source(&self, file: &PickedFile) -> io::Result<Arc<dyn FileSource>>;
     async fn open_sink(&self, dir: &str, name: &str) -> io::Result<OpenedSink>;
+    /// Reopens an incomplete file to continue after `keep` bytes. Platforms that cannot (for
+    /// example, files behind a content URI) return `Unsupported`, and the transfer restarts.
+    async fn open_partial(&self, _path: &str, _keep: u64) -> io::Result<Box<dyn FileSink>> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this platform cannot continue a partial file",
+        ))
+    }
     fn notify(&self, _event: HubEvent) {}
 }
 
@@ -56,6 +64,9 @@ impl Platform for DesktopPlatform {
     async fn open_sink(&self, dir: &str, name: &str) -> io::Result<OpenedSink> {
         let (sink, location) = open_sink_in(dir, name).await?;
         Ok(OpenedSink { sink, location })
+    }
+    async fn open_partial(&self, path: &str, keep: u64) -> io::Result<Box<dyn FileSink>> {
+        open_partial_in(path, keep).await
     }
 }
 
